@@ -1,8 +1,8 @@
 extends Node
-## Autoload: every sound effect in the game goes through here - one voice pool, shared by the menu, the Card Archive, the scene swipe and the table.
+## Autoload: all sound effects, one shared voice pool.
 
 const VOICES := 16
-const HOVER_GAP := 0.06 ## seconds - hovers closer than this are dropped, so a fast sweep doesn't machine-gun
+const HOVER_GAP := 0.06 ## seconds, so fast hover sweeps don't machine-gun
 
 var enabled := true
 var volume_db := -6.0
@@ -34,7 +34,7 @@ func _ready() -> void:
 		add_child(voice)
 		_voices.append(voice)
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	# every button clicks - including ones already built before this was ready
+	# every button clicks
 	get_tree().node_added.connect(_on_node_added)
 	_hook_all(get_tree().root)
 
@@ -55,12 +55,11 @@ func click(trim_db := 0.0) -> void:
 	_play(_click, trim_db, 1.0)
 
 
-## the CLEARED stamp landing
+## CLEARED stamp
 func stamp() -> void:
 	_play(_stamp, 0.0, 1.0)
 
 
-## cards going up in flames (Flame Hazard, Purge)
 func fire() -> void:
 	_play(_fire, 0.0, 1.0)
 
@@ -73,8 +72,7 @@ func fan_long(trim_db := 0.0) -> void:
 	_play(_fan_long, trim_db, 1.0)
 
 
-## `count` deal clicks spread out by `stagger` seconds, so a six-card refill
-## rattles out instead of cracking as one sound. Fire-and-forget.
+## `count` deal clicks spaced by `stagger` seconds.
 func deal_burst(count: int, stagger := 0.05) -> void:
 	if not enabled or count <= 0:
 		return

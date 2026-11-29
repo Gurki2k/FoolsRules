@@ -1,13 +1,13 @@
 extends Control
-## Card Archive: the whole deck and every special card up close, readable before a game.
+## Card Archive: the whole deck and every special up close.
 
 const CARD_SCENE := preload("res://scenes/card.tscn")
 const WORN_PANEL := preload("res://shaders/worn_panel.gdshader")
-const CELL := Vector2(176, 250) ## grid slot per card
+const CELL := Vector2(176, 250)
 const CARD_HEIGHT := 210.0
 const CLOSEUP_HEIGHT := 780.0
-const SPECIALS_PER_ROW := 4 ## cards per row inside a category; more wrap to a new row
-const DECK_PER_ROW := 7     ## cards per row for each suit (13 -> 7 + 6)
+const SPECIALS_PER_ROW := 4 ## cards per row, extras wrap
+const DECK_PER_ROW := 7
 const FAMILY_ORDER := [
 	SpecialCards.Family.ECONOMY, SpecialCards.Family.TABLE_SHAPE, SpecialCards.Family.DEFLECT,
 	SpecialCards.Family.SLEIGHT, SpecialCards.Family.HAZARD, SpecialCards.Family.PAYLOAD,
@@ -17,7 +17,7 @@ const SUITS := ["hearts", "diamonds", "clubs", "spades"]
 const SUIT_GLYPHS := {"hearts": "♥", "diamonds": "♦", "clubs": "♣", "spades": "♠"}
 const RANK_WORDS := {11: "Jack", 12: "Queen", 13: "King", 14: "Ace"}
 
-var _cells: Array[Dictionary] = [] # {cell: Control, view: Sprite2D}
+var _cells: Array[Dictionary] = []
 var _hovered: Control
 var _pages: Array[Control] = []
 var _closeup: Control
@@ -25,7 +25,7 @@ var _closeup_view: Sprite2D
 
 
 func _ready() -> void:
-	Dither.layer = Dither.MENU_LAYER # same as the menu: UI on top of the dither
+	Dither.layer = Dither.MENU_LAYER # UI above the dither, like the menu
 	var back := Button.new()
 	back.text = "‹ Back"
 	back.theme_type_variation = &"SmallButton"
@@ -42,9 +42,7 @@ func _ready() -> void:
 	title.position = Vector2(0, 36)
 	add_child(title)
 
-	# The binder: a worn oilcloth cover (worn_panel.gdshader, as on the plate
-	# panels), an aged paper page on it (CardInfo's paper material), three
-	# rings down the spine; the cards sit in sleeves on the page.
+	# The binder: oilcloth cover, paper page, rings, cards in sleeves.
 	var cover := Panel.new()
 	cover.theme_type_variation = &"BinderCover"
 	var worn := ShaderMaterial.new()
@@ -108,9 +106,8 @@ func _show_page(i: int) -> void:
 
 # ---------------------------------------------------------------- pages
 
-## Categories flow side by side (each: heading, its cards, then its one-liner
-## underneath - text of any length never pushes the cards out of line), so the
-## small ones share a row instead of leaving most of it empty.
+## Categories flow side by side so small ones share a row. Text sits under the cards
+## so it never pushes them out of line.
 func _build_specials_page() -> Control:
 	var page := HFlowContainer.new()
 	page.add_theme_constant_override("h_separation", 56)
@@ -123,7 +120,7 @@ func _build_specials_page() -> Control:
 		var group := VBoxContainer.new()
 		group.add_theme_constant_override("separation", 8)
 		group.add_child(_heading(SpecialCards.FAMILY_INFO[family][0], SpecialCards.FAMILY_COLORS[family]))
-		var cards := GridContainer.new() # a set number per row; more wraps neatly below
+		var cards := GridContainer.new()
 		cards.columns = mini(ids.size(), SPECIALS_PER_ROW)
 		cards.add_theme_constant_override("h_separation", 6)
 		cards.add_theme_constant_override("v_separation", 6)
@@ -133,7 +130,7 @@ func _build_specials_page() -> Control:
 			cards.add_child(_cell({suit = SUITS[i % 4], rank = rank, special = id}))
 		group.add_child(cards)
 		var blurb := Label.new()
-		blurb.theme_type_variation = &"TooltipBody" # dark ink on the page
+		blurb.theme_type_variation = &"TooltipBody" # dark ink on paper
 		blurb.text = SpecialCards.FAMILY_INFO[family][1]
 		blurb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		blurb.custom_minimum_size = Vector2(maxf(ids.size() * (CELL.x + 6.0), 380.0), 0)
@@ -146,7 +143,7 @@ func _build_deck_page() -> Control:
 	var page := VBoxContainer.new()
 	page.add_theme_constant_override("separation", 14)
 	var note := Label.new()
-	note.theme_type_variation = &"TooltipBody" # dark ink on the page
+	note.theme_type_variation = &"TooltipBody" # dark ink on paper
 	note.text = "Up to 4 players play with 6 to Ace; 5 or more use the full 2 to Ace."
 	page.add_child(note)
 	for suit in SUITS:
@@ -166,7 +163,6 @@ func _build_deck_page() -> Control:
 	return page
 
 
-## A family / suit heading: the seat-plate style, rimmed in `rim`.
 func _heading(text: String, rim: Color) -> Label:
 	var plate := Label.new()
 	plate.theme_type_variation = &"SeatPlate"
@@ -186,12 +182,12 @@ func _row() -> HFlowContainer:
 	return row
 
 
-## One grid slot: a real card view (card.tscn), hover-tracked, click to inspect.
+## One grid slot: a card view, hover-tracked, click to inspect.
 func _cell(spec: Dictionary) -> Control:
 	var cell := Control.new()
 	cell.custom_minimum_size = CELL
-	cell.mouse_filter = Control.MOUSE_FILTER_PASS # wheel still scrolls the page
-	var sleeve := Panel.new() # the binder's clear plastic pocket
+	cell.mouse_filter = Control.MOUSE_FILTER_PASS # wheel still scrolls
+	var sleeve := Panel.new() # plastic sleeve
 	sleeve.theme_type_variation = &"BinderSleeve"
 	sleeve.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	sleeve.size = Vector2(CARD_HEIGHT * 500.0 / 726.0, CARD_HEIGHT) + Vector2(16, 16)
@@ -200,7 +196,7 @@ func _cell(spec: Dictionary) -> Control:
 	var view := _make_card(spec, CARD_HEIGHT)
 	var h := hash(str(spec))
 	var home := CELL * 0.5 + Vector2(float(h % 9) - 4.0, float((h / 9) % 9) - 4.0)
-	view.rotation = (float((h / 81) % 100) / 100.0 - 0.5) * 0.08 # +-2.3 degrees
+	view.rotation = (float((h / 81) % 100) / 100.0 - 0.5) * 0.08 # slight random tilt
 	view.position = home
 	view.set_meta("home_pos", home)
 	sleeve.rotation = view.rotation
@@ -312,7 +308,7 @@ func _process(_delta: float) -> void:
 		var local_mouse: Vector2 = cell.get_global_transform().affine_inverse() * mouse
 		view.hover_follow(local_mouse, hovered, view.get_meta("home_pos"), view.get_meta("home_scale"), 0.25, 1.15, 14.0, 14.0)
 		view.z_index = 5 if hovered else 0
-	if _closeup_view != null: # the close-up always leans toward the mouse
+	if _closeup_view != null:
 		_closeup_view.hover_follow(mouse, true, Vector2(560, 545), _closeup_view.get_meta("home_scale"),
 			0.15, 1.0, 0.0, 10.0)
 

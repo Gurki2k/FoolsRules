@@ -1,25 +1,41 @@
 class_name CardInfo
 extends RefCounted
-## The card-style effect boxes for a special card, shared by the in-game hover tooltip (game.gd) and the Card Archive close-up (archive.gd).
+## Effect boxes for a special card, shared by the hover tooltip and the Card Archive.
 
 const PAPER_PANEL := preload("res://shaders/paper_panel.gdshader")
 static var _paper_material: ShaderMaterial
 
 
-## The boxes for special `id`, in order. `big` = the archive's larger size.
 static func boxes(id: StringName, big := false) -> Array[Control]:
 	var out: Array[Control] = []
 	var def: Dictionary = SpecialCards.DEFS[id]
 	if def.get("dual", false):
 		var names: PackedStringArray = def.name.split(" / ")
-		out.append(box(names[0], def.attack.note, &"TooltipAttack", big))
-		out.append(box(names[-1], def.defense.note, &"TooltipDefense", big))
+		out.append(box(names[0], def.attack.note, &"TooltipAttack", big, when_text(def.attack, "attack")))
+		out.append(box(names[-1], def.defense.note, &"TooltipDefense", big, when_text(def.defense, "defense")))
 	else:
-		out.append(box(def.name, def.note, &"TooltipCard", big))
+		out.append(box(def.name, def.note, &"TooltipCard", big, when_text(def, "")))
 	return out
 
 
-## The aged-paper material (paper_panel.gdshader), shared by every paper box.
+## When the effect kicks in, from the trigger or the card's own `when`.
+## `role` = the dual half, or "".
+static func when_text(def: Dictionary, role: String) -> String:
+	if def.has("when"):
+		return def.when
+	match def.trigger:
+		&"on_throw_in": return "When you attack with it"
+		&"on_defense_played": return "When you defend with it"
+		&"on_defense_success":
+			if role == "attack":
+				return "When it's beaten as an attack"
+			return "When you beat an attack with it" if role == "defense" else "When the attack is beaten off"
+		&"on_pickup": return "When it's picked up off the table"
+		&"on_refill": return "When you draw it"
+		&"while_held": return "While it's in your hand"
+	return ""
+
+
 static func paper_material() -> ShaderMaterial:
 	if _paper_material == null:
 		_paper_material = ShaderMaterial.new()
@@ -27,7 +43,7 @@ static func paper_material() -> ShaderMaterial:
 	return _paper_material
 
 
-static func box(title: String, body: String, style: StringName, big := false) -> PanelContainer:
+static func box(title: String, body: String, style: StringName, big := false, when := "") -> PanelContainer:
 	var panel := PanelContainer.new()
 	panel.theme_type_variation = style
 	panel.material = paper_material()
@@ -40,8 +56,14 @@ static func box(title: String, body: String, style: StringName, big := false) ->
 	head.theme_type_variation = &"TooltipTitle"
 	head.text = title
 	col.add_child(head)
-	# body: rich text, so family keywords ("Curse", "Hazards"...) show in
-	# their family's colour - styled to match the TooltipBody label look
+	if when != "":
+		var cue := Label.new()
+		cue.theme_type_variation = &"TooltipBody"
+		cue.text = when.to_upper()
+		cue.modulate.a = 0.7
+		cue.add_theme_font_size_override("font_size", 22 if big else 16)
+		col.add_child(cue)
+	# rich text so family keywords show in their colour
 	var text := RichTextLabel.new()
 	text.bbcode_enabled = true
 	text.fit_content = true
@@ -58,8 +80,7 @@ static func box(title: String, body: String, style: StringName, big := false) ->
 	return panel
 
 
-## Wraps every family keyword in `text` in that family's colour (darkened to
-## read on paper), so a card that cares about another family says so at a glance.
+## Colours family keywords in `text`.
 static var _keyword_re: RegEx
 static func colour_keywords(text: String) -> String:
 	if _keyword_re == null:
@@ -82,7 +103,7 @@ static func keyword_colour(word: String) -> Color:
 		"Joker": SpecialCards.Family.JOKER,
 	}[word]
 	if family == SpecialCards.Family.PAYLOAD:
-		return SpecialCards.FAMILY_OUTLINES[family] # soot won't read on paper; its rust edge does
+		return SpecialCards.FAMILY_OUTLINES[family] # soot won't read on paper, use the rust edge
 	if family == SpecialCards.Family.JOKER:
-		return Color(0.62, 0.45, 0.05) # the Joker's gold
+		return Color(0.62, 0.45, 0.05)
 	return (SpecialCards.FAMILY_COLORS[family] as Color).darkened(0.25)

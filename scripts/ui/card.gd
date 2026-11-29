@@ -1,24 +1,19 @@
 extends Sprite2D
-## Visual representation of a single card.
-## The game logic (durak_game.gd) keeps its own plain CardData and never uses
-## this node; the view maps one CardData to one of these for display.
+## One card's view. Game logic uses CardData and never touches this.
 
-# Deck skin. Both sets share the scheme <suit>_<rank>.png + back_*.png.
+# Deck skin: <suit>_<rank>.png + back_*.png.
 const CARD_SET := "og_set"
-const BACK := "back_red" # og_set: back_red/back_blue; kid_set: back_dark/back_light
+const BACK := "back_red"
 
 const _RANK_TOKENS := {11: "J", 12: "Q", 13: "K", 14: "A"}
-var _joker := false # shows the Joker art (set_special(&"joker"))
+var _joker := false
 
 
-## The Joker: by its special, or by its rank - the engine's Joker is rank 15,
-## which the view sees before set_special() runs.
+## The engine's Joker is rank 15, seen before set_special() runs.
 func _is_joker() -> bool:
 	return _joker or rank == CardData.JOKER_RANK
 
-# One ShaderMaterial per card (its own, not shared) for the hover fake-3D tilt
-# and the "can't play this" red strike - both need per-card params, so they
-# live in one shader instead of fighting over the single material slot.
+# One ShaderMaterial per card, since tilt, bend and status are per-card params.
 const _CARD_FX_SHADER := preload("res://shaders/card_fx.gdshader")
 var _fx: ShaderMaterial
 
@@ -26,7 +21,7 @@ var _fx: ShaderMaterial
 	set(value):
 		suit = value
 		_refresh_texture()
-@export_range(2, 15) var rank := 6: # 11=J 12=Q 13=K 14=A 15=Joker
+@export_range(2, 15) var rank := 6:
 	set(value):
 		rank = value
 		_refresh_texture()
@@ -46,19 +41,17 @@ func setup(card_suit: String, card_rank: int, is_face_up := true) -> void:
 	face_up = is_face_up
 
 
-## Special card: family-paint frame + stencilled nameplate, all drawn in
-## card_fx.gdshader. The name is rendered once into the NameView SubViewport
-## and handed to the shader as a texture, so it tilts/bends with the card.
+## Special frame and nameplate, drawn in card_fx.gdshader. The name renders once
+## into NameView and goes to the shader as a texture, so it tilts with the card.
 func set_special(id: StringName) -> void:
 	var known := SpecialCards.exists(id)
-	if (id == &"joker") != _joker: # the Joker has its own art (and no rank)
+	if (id == &"joker") != _joker:
 		_joker = id == &"joker"
 		_refresh_texture()
 	if known:
 		var view: SubViewport = $NameView
 		var label := $NameView/SpecialLabel as Label
-		# dual cards ("Attack / Defence") stack their two names; single names get
-		# one big line - either way as large as the 430x109 plate fits
+		# dual cards stack both names, single names get one big line
 		var card_name: String = SpecialCards.DEFS[id].name
 		var dual := card_name.contains(" / ")
 		label.text = card_name.replace(" / ", "\n")
@@ -72,23 +65,22 @@ func set_special(id: StringName) -> void:
 			SpecialCards.FAMILY_OUTLINES.get(family, paint.darkened(0.55)))
 		_fx_material().set_shader_parameter("stripes", 1.0 if family in SpecialCards.FAMILY_STRIPES else 0.0)
 	if known or _fx != null:
-		# the Joker gets the gold metal treatment instead of a frame + nameplate
+		# the Joker gets gold metal instead of a frame
 		var is_joker := id == &"joker"
 		var framed := known and not is_joker
 		_fx_material().set_shader_parameter("joker", 1.0 if is_joker else 0.0)
 		if _framed and not framed:
-			_shed_frame() # a spent special (Spilt Samogon, Sift) burns its paint off
+			_shed_frame() # a spent special burns its paint off
 		else:
 			_fx_material().set_shader_parameter("special", 1.0 if framed else 0.0)
 		_framed = framed
 
 
 const SHED_TIME := 0.9
-var _framed := false # the family frame + nameplate is showing
+var _framed := false
 
 
-## The burn's char front (card_fx.gdshader `shed`) eats the frame and
-## nameplate, then the card is left plain.
+## The burn's char front eats the frame and nameplate, leaving a plain card.
 func _shed_frame() -> void:
 	Sfx.fire()
 	var tween := create_tween()
@@ -98,10 +90,8 @@ func _shed_frame() -> void:
 		_fx_material().set_shader_parameter("shed", 0.0))
 
 
-## Shared hover behaviour (draft overlay, Card Archive): ease toward
-## `home_pos` (lifted by `lift` while hovered), grow by `grow`, tip toward the
-## mouse in fake 3D (up to `tilt_deg`), and push the shadow out. `mouse` must be
-## in this card's parent's space. `idle_tilt` = a resting wobble when not hovered.
+## Shared hover (draft overlay, Card Archive): ease to `home_pos`, lift and grow
+## when hovered, tilt toward the mouse. `mouse` is in the parent's space.
 func hover_follow(mouse: Vector2, hovered: bool, home_pos: Vector2, home_scale: Vector2,
 		weight: float, grow := 1.18, lift := 31.0, tilt_deg := 14.0, idle_tilt := Vector2.ZERO) -> void:
 	var half := texture.get_size() * home_scale * 0.5
@@ -117,7 +107,6 @@ func hover_follow(mouse: Vector2, hovered: bool, home_pos: Vector2, home_scale: 
 	set_lifted(hovered, weight)
 
 
-## A Hazard's status on this card (CardData.status): &"frozen", &"irradiated", or &"".
 func set_status(status: StringName) -> void:
 	if _fx == null and status == &"":
 		return
@@ -125,20 +114,18 @@ func set_status(status: StringName) -> void:
 	_fx_material().set_shader_parameter("frozen", 1.0 if status == &"frozen" else 0.0)
 
 
-## Spilt Samogon stuck to the table edge: an amber, glossy glaze with drips.
 func set_sticky(on: bool) -> void:
 	if _fx == null and not on:
 		return
 	_fx_material().set_shader_parameter("sticky", 1.0 if on else 0.0)
 
 
-## 0..1: how far the card has burned away (Flame Hazard / Purge).
+## 0..1, how far the card has burned away.
 func set_burn(amount: float) -> void:
 	_fx_material().set_shader_parameter("burn", amount)
 
 
-## Soft drop shadow (a black copy of the card behind it); pushed further out
-## while `lifted` (hovered/dragged), so raised cards read as off the table.
+## Drop shadow, pushed further out while lifted.
 const SHADOW_REST := Vector2(16, 22)
 const SHADOW_LIFTED := Vector2(40, 58)
 var _shadow: Sprite2D
@@ -147,10 +134,6 @@ func set_lifted(on: bool, weight := 1.0) -> void:
 		_shadow.position = _shadow.position.lerp(SHADOW_LIFTED if on else SHADOW_REST, weight)
 
 
-## Toggles the gold shimmer overlay on/off - lives on the same _fx material as
-## tilt/invalid (not a separate one) since any trump-suited card can need all
-## three at once: a trump card sitting in your hand still hovers, still tilts,
-## and can still be marked unplayable, same as any other card.
 func set_trump_shimmer(enabled: bool) -> void:
 	_fx_material().set_shader_parameter("trump", 1.0 if enabled else 0.0)
 
@@ -159,41 +142,36 @@ func _fx_material() -> ShaderMaterial:
 	if _fx == null:
 		_fx = ShaderMaterial.new()
 		_fx.shader = _CARD_FX_SHADER
-		_fx.set_shader_parameter("seed", Vector2(randf(), randf()) * 100.0) # cosmetic only, not game RNG
+		_fx.set_shader_parameter("seed", Vector2(randf(), randf()) * 100.0) # cosmetic, not game RNG
 		material = _fx
 	return _fx
 
 
-## Red strike-through for "you can't play this right now". Combines with (does
-## not replace) the modulate.a dimming the board already does.
+## Greys the card out for "can't play this".
 func set_invalid(is_invalid: bool) -> void:
 	_fx_material().set_shader_parameter("invalid", 1.0 if is_invalid else 0.0)
 
 
-## Paper flex along the long axis (see card_fx.gdshader's `bend`). 0 = flat.
 func set_bend(amount: float) -> void:
 	if _fx == null and amount == 0.0:
 		return
 	_fx_material().set_shader_parameter("bend", amount)
 
 
-## Fake-3D hover tilt in radians. (0, 0) = flat; weight 1.0 snaps, anything
-## less springs there (slightly under-damped: a hair of overshoot, then it
-## settles, so the card feels like it has weight). See card_fx.gdshader for
-## the axis conventions.
+## Fake-3D hover tilt in radians. weight 1.0 snaps, less springs with a little overshoot.
 const TILT_STIFFNESS := 170.0
-const TILT_DAMPING := 19.0 # critical would be ~26; lower = more overshoot
+const TILT_DAMPING := 19.0 # critical ~26, lower = more overshoot
 var _tilt := Vector2.ZERO
 var _tilt_vel := Vector2.ZERO
 func set_hover_tilt(rot_x: float, rot_y: float, weight := 1.0) -> void:
 	if _fx == null and rot_x == 0.0 and rot_y == 0.0 and _tilt == Vector2.ZERO:
-		return # nothing to do; don't spin up an FX material for an untilted card (all backs)
+		return # no FX material needed for an untilted card
 	var target := Vector2(rot_x, rot_y)
 	if weight >= 1.0:
 		_tilt = target
 		_tilt_vel = Vector2.ZERO
 	else:
-		var dt := minf(get_process_delta_time(), 1.0 / 30.0) # clamp: a hitch mustn't explode the spring
+		var dt := minf(get_process_delta_time(), 1.0 / 30.0) # clamp so a hitch can't explode the spring
 		_tilt_vel += ((target - _tilt) * TILT_STIFFNESS - _tilt_vel * TILT_DAMPING) * dt
 		_tilt += _tilt_vel * dt
 	var mat := _fx_material()
@@ -201,8 +179,7 @@ func set_hover_tilt(rot_x: float, rot_y: float, weight := 1.0) -> void:
 	mat.set_shader_parameter("rot_y", _tilt.y)
 
 
-## Invisible margin around the card (texture px): card_fx.gdshader draws the
-## tilted/bent card into it, so the card never has to shrink to stay in-quad.
+## Margin around the card (texture px) that the tilted card draws into.
 const PAD := 64.0
 
 func _refresh_texture() -> void:
@@ -210,11 +187,11 @@ func _refresh_texture() -> void:
 	var padded := Rect2(-Vector2.ONE * PAD, texture.get_size() + Vector2.ONE * PAD * 2.0)
 	region_enabled = true
 	region_rect = padded
-	# backs stay plain (stacked piles would pile their shadows into a blob)
+	# backs get no shadow, piles would blob
 	if face_up and _shadow == null:
 		_shadow = Sprite2D.new()
 		_shadow.show_behind_parent = true
-		_shadow.use_parent_material = true # same tilt/bend warp as the card itself
+		_shadow.use_parent_material = true # same warp as the card
 		_shadow.modulate = Color(0, 0, 0, 0.35)
 		_shadow.position = SHADOW_REST
 		add_child(_shadow)
@@ -223,18 +200,15 @@ func _refresh_texture() -> void:
 		_shadow.region_enabled = true
 		_shadow.region_rect = padded
 		_shadow.visible = face_up
-	# every card gets the FX material now: backs are drawn procedurally by it too
+	# backs are drawn by the FX shader too
 	_fx_material().set_shader_parameter("face", 1.0 if face_up else 0.0)
 	if face_up:
 		_refresh_rank()
 
 
-## Corner ranks drawn in the game's font (card_fx.gdshader erases the printed
-## ones and lays this in): render the rank once into RankView, in the suit's ink.
+## Corner ranks in the game font: rendered once into RankView, in the suit's ink.
 const RED_INK := Color(0.78, 0.05, 0.05)
-## The theme font with full-height "lining" figures switched on (OpenType
-## `lnum`): its default old-style digits only reach lowercase height, so a 10
-## stood half as tall as a K. Built once, shared by every card.
+## Theme font with lining figures (`lnum`), so a 10 stands as tall as a K.
 static var _rank_font: FontVariation
 static func rank_font(base: Font) -> FontVariation:
 	if _rank_font == null:
@@ -248,24 +222,20 @@ func _refresh_rank() -> void:
 	var view := get_node_or_null("RankView") as SubViewport
 	if view == null:
 		return
-	if _is_joker(): # the Joker art has no rank to replace - leave its lettering be
+	if _is_joker(): # the Joker art has no rank
 		_fx_material().set_shader_parameter("use_rank", 0.0)
 		return
 	var label := view.get_node("RankLabel") as Label
 	label.text = _RANK_TOKENS.get(rank, str(rank))
 	var font := rank_font(label.get_theme_font("font"))
 	label.add_theme_font_override("font", font)
-	# Size + place by the font's own metrics so the glyph fills the box: a
-	# centred Label keeps room for accents/descenders and left the rank at
-	# barely half the box. Cap height ~0.7 em -> aim it at ~88% of the box
-	# height with the baseline near the bottom; shrink if too wide ("10").
+	# Fit the glyph to the box using font metrics. Shrink if too wide ("10").
 	var box := Vector2(view.size)
 	var fs := int(box.y * 0.88 / 0.7)
 	var w := font.get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 	if w > box.x * 0.96:
 		fs = int(fs * box.x * 0.96 / w)
-	# Q is the one rank with a tail below the baseline: a bit smaller and
-	# lifted so the tail (what tells it from an O) stays inside the box
+	# Q's tail drops below the baseline, so make it smaller and lift it
 	var baseline := box.y * 0.94
 	if label.text == "Q":
 		fs = int(fs * 0.74)

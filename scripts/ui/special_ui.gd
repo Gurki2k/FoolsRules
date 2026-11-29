@@ -1,6 +1,6 @@
 class_name SpecialUI
 extends Control
-## What special cards show beyond the cards: the Mirror dossier, sealed folders, plate tags and intel chips.
+## Special card visuals off the cards: Mirror dossier, sealed folders, plate tags, intel chips.
 
 const INK := Color(0.62, 0.1, 0.08)
 const MANILA := Color(0.77, 0.67, 0.47)
@@ -19,15 +19,15 @@ void fragment() {
 	COLOR.a *= smoothstep(erode, erode + 0.2, wear) * 0.9;
 }"
 
-var g # game.gd - for card views, plates, seat names and the engine
+var g # game.gd
 var _ink_heavy: ShaderMaterial
 var _ink_light: ShaderMaterial
 var _dossier: Control = null
 var _dossier_picks: Array = []
-var _queue: Array = [] # dossiers waiting their turn: {title, picks, anchor}
-var _intel := {} # seat -> Array[CardData] you've seen in that hand
-var _badges := {} # seat (or -1 for the table) -> Control holding tags + chips
-var _sealed := {} # target seat -> how many sealed folders are up on it right now
+var _queue: Array = [] # dossiers waiting their turn
+var _intel := {} # seat -> cards you've seen in that hand
+var _badges := {} # seat (-1 = table) -> tags + chips
+var _sealed := {} # target seat -> sealed folders open on it
 
 
 func _init(game_ui) -> void:
@@ -46,8 +46,7 @@ func _ink_material(erode: float) -> ShaderMaterial:
 	return mat
 
 
-## A rubber-stamped word: worn red ink in a border (a second inner border when
-## `double`), on bare felt or, with `paper`, on a little paper label.
+## A rubber-stamped word in red ink, optionally on a paper label.
 func ink_box(text: String, font_size: int, border: int, double := true, paper := false) -> PanelContainer:
 	var box := PanelContainer.new()
 	var style := StyleBoxFlat.new()
@@ -79,7 +78,7 @@ func ink_box(text: String, font_size: int, border: int, double := true, paper :=
 	return box
 
 
-## Slams a stamp down: big and see-through, then lands hard, with the thunk.
+## Slams a stamp down with a thunk.
 func slam(box: Control) -> void:
 	box.size = box.get_combined_minimum_size()
 	box.pivot_offset = box.size * 0.5
@@ -93,8 +92,8 @@ func slam(box: Control) -> void:
 
 # ---------------------------------------------------------------- dossier
 
-## Queue a peek for the local player. `picks` = [{card, owner}]; `seat` is
-## who it's about (the folder sits by them), -1 for one card from everyone.
+## Queue a peek for the local player. `picks` = [{card, owner}]. `seat` = who it's
+## about, -1 for one card from everyone.
 func peek(title: String, picks: Array, seat: int) -> void:
 	_queue.append({title = title, picks = picks, seat = seat})
 	if _dossier == null:
@@ -134,7 +133,7 @@ func _open_next() -> void:
 		var cell := VBoxContainer.new()
 		cell.mouse_filter = MOUSE_FILTER_IGNORE
 		cell.add_child(_card_slot(pick.card, DOSSIER_CARD_HEIGHT))
-		if owners.size() > 1: # one card from each player: say whose is whose
+		if owners.size() > 1:
 			var who := _ink_text(g._display_name(pick.owner), 22)
 			who.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			cell.add_child(who)
@@ -151,7 +150,7 @@ func _open_next() -> void:
 	wrap.add_child(stamp)
 	stamp.position = Vector2(folder.size.x - 210.0, -22.0)
 	stamp.rotation = -0.12
-	# slides open: folder first, then the stamp comes down on it
+	# folder opens, then the stamp lands
 	wrap.pivot_offset = folder.size * 0.5
 	wrap.scale = Vector2.ONE * 0.85
 	wrap.modulate.a = 0.0
@@ -166,7 +165,7 @@ func _open_next() -> void:
 	_dossier = wrap
 
 
-## Folder shut: what you saw becomes chips on the owners' plates.
+## Close the folder. What you saw becomes chips on the owners' plates.
 func close_dossier() -> void:
 	if _dossier == null:
 		return
@@ -186,8 +185,7 @@ func close_dossier() -> void:
 		get_tree().create_timer(0.25).timeout.connect(_open_next)
 
 
-## Someone else peeked: a closed folder over the target, then gone. Several on
-## one target fan out instead of covering each other.
+## Someone else peeked: a closed folder over the target. Several fan out.
 func sealed(target: int, peeker: int) -> void:
 	var n: int = _sealed.get(target, 0)
 	_sealed[target] = n + 1
@@ -230,7 +228,6 @@ func _folder_panel(margin: int) -> PanelContainer:
 	return folder
 
 
-## Dark typewriter-ish ink for writing on paper.
 func _ink_text(text: String, size: int) -> Label:
 	var label := Label.new()
 	label.text = text
@@ -241,8 +238,7 @@ func _ink_text(text: String, size: int) -> Label:
 	return label
 
 
-## A real card sprite in a box container: Sprite2D doesn't do layout, so it
-## sits centred in a Control sized like the card.
+## A card sprite centred in a Control, since Sprite2D doesn't do layout.
 func _card_slot(card: CardData, height: float) -> Control:
 	var slot := Control.new()
 	slot.custom_minimum_size = Vector2(height * 500.0 / 726.0, height)
@@ -258,8 +254,7 @@ func _card_slot(card: CardData, height: float) -> Control:
 
 # ---------------------------------------------------------------- plates: tags + intel
 
-## Rebuild every plate's badges from the engine's state (called on each
-## resync). Tags exist exactly as long as the engine says the rule does.
+## Rebuild every plate's badges from engine state on each resync.
 func refresh() -> void:
 	if g.game == null:
 		return
@@ -304,8 +299,7 @@ func _tags_for(seat: int) -> Array[String]:
 	return tags
 
 
-## Tags in a wrapping row, intel chips under them, hung off the seat's plate:
-## below a top seat's plate, above a side seat's, right of your own.
+## Tags and intel chips hung off a seat's plate.
 func _badge_column(tags: Array[String], chips: Array, seat: int) -> Control:
 	var col := VBoxContainer.new()
 	col.mouse_filter = MOUSE_FILTER_IGNORE
@@ -327,12 +321,12 @@ func _badge_column(tags: Array[String], chips: Array, seat: int) -> Control:
 			row.add_child(_card_slot(card, CHIP_HEIGHT))
 		col.add_child(row)
 	add_child(col)
-	col.modulate.a = 0.0 # shown once placed, next frame
+	col.modulate.a = 0.0 # shown once placed
 	_place_badges.call_deferred(col, seat)
 	return col
 
 
-func _place_badges(col, seat: int) -> void: # untyped: it may be freed by the time this runs
+func _place_badges(col, seat: int) -> void: # untyped: may be freed by then
 	if not is_instance_valid(col):
 		return
 	col.size = col.get_combined_minimum_size()
@@ -352,18 +346,17 @@ func _place_badges(col, seat: int) -> void: # untyped: it may be freed by the ti
 	col.position.x = clampf(col.position.x, 8.0, 1912.0 - col.size.x)
 
 
-## Where a folder about `seat` goes: next to their cards on the table side,
-## so it never covers their plate or the corner buttons. -1 = mid-table.
+## Where a folder about `seat` goes, clear of plates and buttons. -1 = mid-table.
 func _beside(seat: int, size: Vector2) -> Vector2:
 	var at := Vector2(960, 560) - size * 0.5
 	if seat >= 0:
 		var lay: Dictionary = g._seat_layout(seat)
 		var origin: Vector2 = lay.origin
 		if seat == g._near_seat():
-			at = Vector2(960.0 - size.x * 0.5, 800.0 - size.y) # over your own hand
+			at = Vector2(960.0 - size.x * 0.5, 800.0 - size.y)
 		elif lay.vertical:
 			var plate: Control = g._seat_labels[seat]
-			at.y = maxf(origin.y - size.y * 0.5, plate.position.y + plate.size.y + 12.0) # clear of their plate
+			at.y = maxf(origin.y - size.y * 0.5, plate.position.y + plate.size.y + 12.0)
 			at.x = origin.x + 140.0 if origin.x < 960.0 else origin.x - 140.0 - size.x
 		else:
 			var plate: Control = g._seat_labels[seat]

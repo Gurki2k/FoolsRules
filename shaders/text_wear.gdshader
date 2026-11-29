@@ -1,11 +1,9 @@
 shader_type canvas_item;
-// Worn ink for UI text: faded patches and dark dirt flecks across the glyphs,
-// in the same value-noise style as card_fx's grime. Font-agnostic, and the
-// letters stay solid (no transparent holes) - only the ink colour wears. Put on every Label/Button by the TextWear autoload.
-// Boxes drawn by the same control (plates, buttons) just get faint grime.
+// Worn ink for UI text: faded patches and dirt flecks. Letters stay solid.
+// The control's own box just gets faint grime. Applied by the TextWear autoload.
 
-uniform float wear : hint_range(0.0, 1.0) = 0.5;   // how worn the ink is
-uniform float scale : hint_range(0.1, 4.0) = 1.0;   // noise size (bigger = finer chips)
+uniform float wear : hint_range(0.0, 1.0) = 0.5;
+uniform float scale : hint_range(0.1, 4.0) = 1.0; // bigger = finer chips
 
 varying vec2 local_pos;
 
@@ -19,15 +17,15 @@ float vnoise(vec2 p) {
 }
 
 void vertex() {
-	local_pos = VERTEX; // control-local: the wear sticks to the text as it moves
+	local_pos = VERTEX; // control-local, so wear moves with the text
 }
 
 void fragment() {
 	vec2 p = local_pos * scale;
 	float n = vnoise(p * 0.12) * 0.6 + vnoise(p * 0.45) * 0.4;
-	if (textureSize(TEXTURE, 0).x > 1) { // a glyph from the font atlas
-		float faded = step(0.55, n) * wear;                          // hard-edged faded patches
-		float fleck = step(1.0 - wear * 0.3, vnoise(p * 0.8));       // small dirt flecks
+	if (textureSize(TEXTURE, 0).x > 1) { // a font glyph
+		float faded = step(0.55, n) * wear;
+		float fleck = step(1.0 - wear * 0.3, vnoise(p * 0.8));
 		vec3 ink = COLOR.rgb;
 		vec3 worn = mix(ink, vec3(dot(ink, vec3(0.333))), 0.35) * 0.78 + vec3(0.03, 0.02, 0.0);
 		ink = mix(ink, worn, faded);

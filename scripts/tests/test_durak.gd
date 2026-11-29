@@ -1,63 +1,35 @@
 extends SceneTree
-## Headless fuzz test for the rules engine.
 
 const GAMES := 3000
-## Spec 4's reserve can add up to num_players * DRAFT_ROUNDS extra cards into
-## circulation on top of pool_size() (72 more on a 12-seat game - nearly double
-## its 84-card pool), and a reserve draw substituting for a talon draw makes
-## the talon last longer too. Both stretch the long tail of how many steps a
-## game can legitimately take, especially at high player counts under this
-## fuzzer's uniformly-random policy (a bot or a human plays with more purpose;
-## this deliberately doesn't). A manual replay of a "hit the guard" seed at a
-## much higher ceiling ran clean to completion at 163874 steps - genuinely
-## slow, not stuck - and raising the guard from 40000 to 250000 only thinned
-## the tail (128 -> 26 of 3000), never zeroed it, so chasing it further has
-## diminishing returns and just makes every run slower. Hitting the guard is
-## therefore tracked as its own stat below, not folded into `failures` - see
-## _play_random_game()'s `capped` result.
+## Random play can run very long (reserves add cards). Hitting this guard is
+## counted separately, not as a failure.
 const STEP_GUARD := 100000
 const PLAYER_COUNTS := [2, 3, 4, 5, 6, 8, 12]
 
 
-## games in which a legal "deflect" was ever offered - coverage tally for the
-## deflect legality rule, not a hard assertion.
+## Coverage tallies (games where each thing happened), not assertions.
 static var _deflect_seen := 0
 
-## games in which an overwhelm_bulwark card was actually played (either half) -
-## coverage tally proving a drafted special reached the table at all.
 static var _overwhelm_bulwark_seen := 0
 
-## games in which at least one draft_pick / refill_choice(reserve) action was
-## actually taken - coverage tallies proving the reserve pipeline (spec 4)
-## is reachable and gets exercised, not just offered.
 static var _draft_pick_seen := 0
 static var _reserve_draw_seen := 0
 
-## games in which a while_held special (query-hook only, no event to log) was
-## seen active in some hand - proves the query hook actually got exercised
-## with the card physically in play (light: drafted, then drawn into a hand
-## via refill; millstone/deadweight: talon-seeded, drawn straight from the
-## talon or dealt into an opening hand - see _seed_talon_curses()), not just
-## offered/present and never checked.
+## while_held specials seen in a hand
 const WHILE_HELD_IDS: Array[StringName] = [&"light", &"millstone", &"deadweight", &"muzzle"]
-static var _while_held_seen := {}   # id -> games count
+static var _while_held_seen := {}
 
-## games in which an event-fired special actually logged doing something -
-## SpecialEffects.handle() prefixes every message with the card's display
-## name, so this is a generic "did it fire" tally, not per-card boilerplate.
+## Event specials that logged something (logs start with the card name).
 const EVENT_KEYWORDS := ["Sift", "Barbed", "Cull", "Greedy", "Last", "Holdout", "Tithe",
 	"Rebound", "Singleout", "Scramble", "Turnabout", "Palm", "Forge", "Stack",
 	"Requisition", "Samizdat", "Solidarity", "Black Market", "Ration Card", "Denunciation",
 	"Propaganda", "Iron Curtain", "Flame Hazard", "Fallout", "Frostbite", "Purge", "Joker",
 	"Spilt Samogon sticks", "Spilt Samogon comes"]
-static var _event_seen := {}        # keyword -> games count
+static var _event_seen := {}
 
-## games in which a query-only special (no event to log - Compel/Sidestep and
-## Riveted only ever answer can_take()/can_deflect_any_rank(), win or lose
-## silently) was ever anywhere on the table - reachability only, same idea as
-## _overwhelm_bulwark_seen above but for ids that never get their own line.
+## Query-only specials seen on the table (they never log).
 const QUERY_ONLY_IDS: Array[StringName] = [&"compel_sidestep", &"riveted_rebound", &"blackout"]
-static var _query_only_seen := {}   # id -> games count
+static var _query_only_seen := {}
 
 
 func _initialize() -> void:
@@ -99,7 +71,7 @@ var _this_game_events: Dictionary = {}
 var _this_game_query_only: Dictionary = {}
 var _this_game_drafted := false
 var _this_game_drew_reserve := false
-var _this_game_stuck: Dictionary = {} # card -> true while stuck, false once it came back
+var _this_game_stuck: Dictionary = {} # true while stuck, false once back
 
 
 func _play_random_game(game_seed: int, players: int) -> Dictionary:
@@ -118,18 +90,14 @@ func _play_random_game(game_seed: int, players: int) -> Dictionary:
 	while not game.is_finished():
 		steps += 1
 		if steps > STEP_GUARD:
-			# Not a correctness failure - see STEP_GUARD's doc comment. Every
-			# invariant held at every step up to here; this game was just
-			# taking an unusually long time under a uniformly-random policy,
-			# not stuck (a manually replayed sample converged normally at a
-			# much higher ceiling).
+			# slow, not stuck, see STEP_GUARD
 			return {ok = true, steps = steps, capped = true}
 
 		var problem := _check_invariants(game)
 		if problem != "":
 			return {ok = false, steps = steps, msg = problem}
 
-		# Spilt Samogon sticks once: a spill that came back never sticks again
+		# Spilt Samogon sticks once
 		var now_stuck := game.stuck.map(func(e): return e.card)
 		for card in _this_game_stuck:
 			if card not in now_stuck:
@@ -172,7 +140,6 @@ func _play_random_game(game_seed: int, players: int) -> Dictionary:
 
 		var saw_deflect := false
 		for action in legal:
-			# "take" shouldn't be legal once every attack on the table is beaten
 			if action.type == "take" and _unbeaten_count(game) == 0:
 				return {ok = false, steps = steps,
 					msg = "take offered on a fully-beaten table"}
@@ -221,9 +188,7 @@ func _play_random_game(game_seed: int, players: int) -> Dictionary:
 
 
 func _check_invariants(game: DurakGame) -> String:
-	# Reserve cards (spec 4.1) are manufactured on the spot, not part of the
-	# talon's pool_size() count - they're a genuinely separate supply, so the
-	# conserved total grows by one for every draft pick actually made.
+	# reserve cards are made on the spot, so the total grows with each pick
 	var pool: int = game.pool_size() + game.reserve_cards_created
 	if game.total_card_count() != pool:
 		return "card count = %d (pool %d)" % [game.total_card_count(), pool]
@@ -231,14 +196,13 @@ func _check_invariants(game: DurakGame) -> String:
 	if _all_cards(game).size() != pool:
 		return "loose card count = %d (pool %d)" % [_all_cards(game).size(), pool]
 
-	# spec 5: exactly one Joker per game, wherever it is (burned included)
+	# exactly one Joker per game
 	var jokers := _all_cards(game).filter(func(c): return c.special == &"joker").size()
 	if jokers != 1:
 		return "%d Jokers in play (want exactly 1)" % jokers
 
-	# statuses: a frozen card is never offered as a defence or a throw-in,
-	# an irradiated one never as a defence. Bails cheaply when no card has a
-	# status - get_all_legal_actions() every step is what made this slow before.
+	# frozen cards never defend or get thrown in, irradiated never defend.
+	# Skipped when no card has a status, for speed.
 	var any_status := false
 	for hand in game.hands:
 		if hand.any(func(c): return c.status != &""):
@@ -271,15 +235,8 @@ func _check_invariants(game: DurakGame) -> String:
 	return _check_muzzle(game)
 
 
-## Targeted assertion for the reserve/draft (spec 4): a seat's lifetime picks
-## never exceed DRAFT_ROUNDS, its reserve never exceeds RESERVE_CAP (a
-## consequence of the pick cap, not separately enforced - worth checking that
-## it actually holds), every card ever offered or held is a real special, no
-## curse (Payload) is ever offered by the draft - they're talon-seeded hazards
-## now, never a choice, boon or otherwise (see durak_game.gd's class doc
-## comment) - and (user-requested revision to spec 4.5) a seat is never marked
-## out while its own reserve still has cards in it - the reserve is a personal
-## backup talon now, not something that can be hoarded past the end of the hand.
+## Draft/reserve: picks <= DRAFT_ROUNDS, reserve <= RESERVE_CAP, only real
+## non-curse specials offered, nobody goes out with reserve cards left.
 func _check_reserve(game: DurakGame) -> String:
 	for seat in game.num_players:
 		if game.is_out[seat] and not game.reserves[seat].is_empty():
@@ -302,18 +259,9 @@ func _check_reserve(game: DurakGame) -> String:
 	return ""
 
 
-## Targeted assertion for Overwhelm/Bulwark (spec 5, Table-shape). Checks the
-## *observable* legality, not the raw pile size: a pile can already be past 4
-## before Bulwark is even played (it caps future growth, it doesn't retroactively
-## shrink an existing pile), so the only real invariant is "once at the adjusted
-## cap, no attacking seat is ever offered a new attack/throw-in". Bulwark
-## (defense) wins any tie with Overwhelm (attack) per attack_cap()'s ordering.
+## Overwhelm/Bulwark: once at the cap, no more attacks are offered.
 func _check_attack_cap(game: DurakGame) -> String:
-	# Overwhelm_count, not a bool: SpecialEffects.attack_cap() adds +2 per
-	# matching attack card on the table, not once - and with the draft now
-	# able to hand out several copies of the same special over a hand, two
-	# can legitimately end up on the same table at once. Bulwark's clamp is
-	# idempotent, so a bool is fine for it.
+	# a count, since each Overwhelm on the table adds +2
 	var overwhelm_count := 0
 	var has_bulwark := false
 	for pair in game.table:
@@ -328,7 +276,7 @@ func _check_attack_cap(game: DurakGame) -> String:
 	if has_bulwark:
 		cap = mini(cap, 4)
 	if game.table.size() < cap:
-		return ""  # room left under the cap; nothing to check yet
+		return ""
 
 	for seat in game.num_players:
 		if seat == game.defender or game.is_out[seat] or game.hands[seat].is_empty():
@@ -340,13 +288,7 @@ func _check_attack_cap(game: DurakGame) -> String:
 	return ""
 
 
-## Targeted assertion for Deadweight (spec 5, Payload): never legal to defend
-## with one, and never legal to throw it in once the table already has a card
-## on it (lead-only). Cheaply bails if no Deadweight is anywhere in play - this
-## runs every step of every game, so it must not call the expensive
-## get_all_legal_actions() (O(players x hand size x table size)) when there's
-## nothing to check; that unconditional call once made this test dramatically
-## slower without a single Deadweight in most steps of most games.
+## Deadweight: never a defence, never a throw-in. Skipped when none is in play, for speed.
 func _check_deadweight(game: DurakGame) -> String:
 	var in_play := false
 	for hand in game.hands:
@@ -370,9 +312,7 @@ func _check_deadweight(game: DurakGame) -> String:
 	return ""
 
 
-## Targeted assertion for Muzzle / Iron Curtain: a seat holding the Muzzle or
-## locked out this bout must never be offered a *throw-in*.
-## Leading a fresh bout (empty table) isn't a throw-in and stays allowed.
+## Muzzle / Iron Curtain: no throw-ins offered to a locked seat. Leading is fine.
 func _check_muzzle(game: DurakGame) -> String:
 	if game.table.is_empty():
 		return ""

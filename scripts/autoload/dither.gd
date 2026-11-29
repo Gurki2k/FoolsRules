@@ -1,8 +1,6 @@
 extends CanvasLayer
-## Autoload: full-screen dither over every scene. It sits just under the UI so
-## buttons/labels stay crisp: layer 1 in the game (above the cards on 0, below
-## the UI layer on 2); the menu drops it to -1 while open (its controls are on 0,
-## its background on -10).
+## Autoload: full-screen dither, kept under the UI so text stays crisp.
+## Layer 1 in game (cards on 0, UI on 2), -1 in the menu.
 
 const GAME_LAYER := 1
 const MENU_LAYER := -1

@@ -1,8 +1,6 @@
 extends Control
-## Main menu + multiplayer lobby room. Static layout lives in menu.tscn;
-## this just wires it up and rebuilds the two lists that vary at runtime
-## (BrowsePanel/ResultsBox, RoomPanel/MembersBox via lobby_member_row.tscn).
-## Screens: MAIN -> BROWSE -> ROOM, plus MAIN -> SETTINGS.
+## Main menu and lobby room. Layout lives in menu.tscn, this wires it up.
+## Screens: MAIN -> BROWSE -> ROOM, and MAIN -> SETTINGS.
 
 enum Screen { MAIN, BROWSE, ROOM, SETTINGS }
 
@@ -45,16 +43,14 @@ const LobbyMemberRow := preload("res://scenes/lobby_member_row.tscn")
 var _screen := Screen.MAIN
 var _toast_until := 0.0
 var _current_invite_code := ""
-var _host_seats := 4                  ## seat count the host will create the lobby with
+var _host_seats := 4
 var _seat_value_label: Label = null
-var _singleplayer_seats := 4          ## seat count for a singleplayer game (the rest fill with bots)
+var _singleplayer_seats := 4 ## rest fill with bots
 var _sp_seat_value_label: Label = null
 
 
-## No-Steam local test transport: run one instance with `-- --lan-host` and a
-## second with `-- --lan-join` (add `=<ip>` for a different machine; defaults
-## to 127.0.0.1) to play a real two-peer match without Steam or a friend.
-## Works from `--headless` too, so this same path is scriptable for testing.
+## LAN test without Steam: one instance with `-- --lan-host`, another with
+## `-- --lan-join[=<ip>]`. Works headless too.
 func _exit_tree() -> void:
 	Dither.layer = Dither.GAME_LAYER
 
@@ -73,7 +69,7 @@ func _ready() -> void:
 		return
 
 	if DisplayServer.get_name() == "headless":
-		_start_singleplayer.call_deferred() # headless run == the self-play smoke test
+		_start_singleplayer.call_deferred() # headless = self-play smoke test
 		return
 
 	_singleplayer_button.pressed.connect(_start_singleplayer)
@@ -87,7 +83,7 @@ func _ready() -> void:
 	_display_button.pressed.connect(func():
 		Display.cycle()
 		_display_button.text = "Display: %s" % Display.mode_name())
-	# CRT + dither on/off - same look as the display button, right under it
+	# effects toggle, styled like the display button
 	var effects: Button = _display_button.duplicate()
 	effects.text = "Effects: %s" % Display.effects_name()
 	effects.pressed.connect(func():
@@ -95,7 +91,7 @@ func _ready() -> void:
 		effects.text = "Effects: %s" % Display.effects_name())
 	_display_button.add_sibling(effects)
 	if Display.mobile():
-		# single-player only on phones; the OS owns the window and quitting
+		# phones: single-player only, the OS owns the window
 		for b in [_multiplayer_button, _quit_button, _display_button]:
 			b.visible = false
 	_music_toggle.toggled.connect(_set_music_enabled)
@@ -137,15 +133,14 @@ func _ready() -> void:
 	_play_intro()
 
 
-## Intro: the title, Players row, buttons and the Music toggle fly in one after
-## another (slight overshoot, fading up) from `intro_from`.
+## Intro: title, rows and buttons fly in one after another from `intro_from`.
 @export_enum("left", "bottom", "top") var intro_from := "left"
 
 var _intro_tweens: Array[Tween] = []
 
 func _play_intro() -> void:
 	var dir := intro_from
-	# replaying mid-flight: stop the old run and put everything home first
+	# replaying mid-flight: reset first
 	for tw in _intro_tweens:
 		tw.kill()
 	_intro_tweens.clear()
@@ -154,13 +149,13 @@ func _play_intro() -> void:
 		if c is Control:
 			items.append(c)
 	if dir == "top":
-		items.reverse() # dropping in: the lowest lands first, so nothing falls through another
+		items.reverse() # lowest lands first so nothing falls through
 	items.append(_music_toggle)
 	for c in items:
 		if c.has_meta("intro_home"):
 			c.position = c.get_meta("intro_home")
 		c.modulate.a = 0.0
-	await get_tree().process_frame # let the containers lay everything out first
+	await get_tree().process_frame # let containers lay out first
 	var offset: Vector2 = {"left": Vector2(-900, 0), "bottom": Vector2(0, 700), "top": Vector2(0, -700)}.get(dir, Vector2(-900, 0))
 	for i in items.size():
 		var c := items[i]
@@ -173,12 +168,9 @@ func _play_intro() -> void:
 		tw.tween_property(c, "position", home, 0.6).set_delay(0.15 + i * 0.07) \
 			.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 		tw.tween_property(c, "modulate:a", 1.0, 0.35).set_delay(0.15 + i * 0.07)
-		tw.tween_callback(Sfx.deal.bind(-8.0)).set_delay(0.35 + i * 0.07) # lands like a card laid down
+		tw.tween_callback(Sfx.deal.bind(-8.0)).set_delay(0.35 + i * 0.07)
 
 
-## Dev aid: three arrow buttons bottom-left that replay the intro from each
-## side (the arrow points the way the items come in from). Remove once a
-## direction's picked.
 func _process(_delta: float) -> void:
 	if _toast == null:
 		return
@@ -188,8 +180,7 @@ func _process(_delta: float) -> void:
 
 # --- screen switching -------------------------------------------------
 
-## Esc / Android back: up one menu page; from the main page, quit (phones
-## only - on desktop there's a Quit button and Esc shouldn't close the game).
+## Esc / Android back: up one page. On the main page, quit on phones only.
 func _unhandled_input(event: InputEvent) -> void:
 	if not event.is_action_pressed("ui_cancel"):
 		return
@@ -210,8 +201,8 @@ func _goto(screen: int) -> void:
 		_refresh_room()
 
 
-## The corner toggle and the settings switch both drive Music.enabled; keep
-## them showing the same thing without re-firing each other's signal.
+## Corner toggle and settings switch both drive Music.enabled. Sync them without
+## re-firing signals.
 func _set_music_enabled(on: bool) -> void:
 	Music.set_enabled(on)
 	_sync_music_controls()
@@ -229,11 +220,9 @@ func _open_browse() -> void:
 	SteamLobby.refresh_browse()
 
 
-# --- host seat count ------------------------------------------------
+# --- seat count steppers ---------------------------------------------
 
-## A small "- N +" stepper built in code and slotted right above `anchor`, in
-## `anchor`'s own parent container. Kept procedural to leave menu.tscn (theme
-## WIP) untouched. Returns the value label so the caller keeps its text in sync.
+## A "- N +" stepper placed above `anchor`. Returns the value label.
 func _build_stepper(anchor: Control, caption_text: String, on_change: Callable) -> Label:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
@@ -264,7 +253,6 @@ func _build_stepper(anchor: Control, caption_text: String, on_change: Callable) 
 	return value_label
 
 
-## The host picks the table size (2..DurakGame.MAX_PLAYERS) before creating a lobby.
 func _build_seat_stepper() -> void:
 	_seat_value_label = _build_stepper(_host_button, "Players:", _nudge_seats)
 	_update_seat_label()
@@ -280,9 +268,7 @@ func _update_seat_label() -> void:
 		_seat_value_label.text = str(_host_seats)
 
 
-## Same idea as the host's seat stepper, for singleplayer - the rest of the
-## table fills with bots (see DurakGame's reserve/draft doc comment; bots are
-## always ordinary seats, not a separate concept).
+## Singleplayer table size, the rest are bots.
 func _build_singleplayer_stepper() -> void:
 	_sp_seat_value_label = _build_stepper(_singleplayer_button, "Players:", _nudge_singleplayer_seats)
 	_update_singleplayer_seat_label()
@@ -323,7 +309,7 @@ func _refresh_browse() -> void:
 
 func _refresh_room() -> void:
 	if _screen != Screen.ROOM or not is_inside_tree():
-		return  # can be pinged by a late Steam callback mid scene-change
+		return # a late Steam callback mid scene-change
 	for child in _members_box.get_children():
 		child.queue_free()
 	var taken := SteamLobby.seats_taken()
@@ -398,9 +384,8 @@ func _start_singleplayer() -> void:
 	Transition.change_scene("res://scenes/game.tscn")
 
 
-## `--lan-players=N` (host) sets the table size; `--lan-seat=K` (guest) picks
-## the seat, default 1. Relaunching a guest with the same seat mid-game is a
-## rejoin: the host sends the move log and the new instance replays it.
+## `--lan-players=N` (host) sets the table size, `--lan-seat=K` (guest) picks a seat.
+## Relaunching a guest mid-game rejoins and replays the move log.
 func _start_lan_test(is_host: bool, address: String) -> void:
 	var players := int(_lan_arg("--lan-players", "2"))
 	var seat := 0 if is_host else int(_lan_arg("--lan-seat", "1"))
@@ -414,7 +399,7 @@ func _start_lan_test(is_host: bool, address: String) -> void:
 	Net.use_lan()
 	if is_host:
 		print("[lan] hosting a %d-player game on port %d" % [players, LAN_PORT])
-		Transition.change_scene("res://scenes/game.tscn") # guests report in whenever they arrive
+		Transition.change_scene("res://scenes/game.tscn")
 	else:
 		print("[lan] seat %d connecting to %s:%d" % [seat, address, LAN_PORT])
 		multiplayer.connected_to_server.connect(_on_lan_connected)

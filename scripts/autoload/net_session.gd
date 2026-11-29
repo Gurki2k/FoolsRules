@@ -1,15 +1,15 @@
 extends Node
-## Autoload: who plays which seat, handed from the menu to the board (Steam-agnostic).
+## Autoload: who plays which seat, passed from the menu to the board.
 
-var active := false                  ## true = launched from a multiplayer lobby
-var num_players := 4                  ## seat count for this game (2..DurakGame.MAX_PLAYERS)
-var local_seat := 0                  ## which DurakGame seat this client controls
-var seat_is_bot: Array[bool] = []    ## per-seat: a bot fills it
-var player_names: Array[String] = [] ## display name per seat ("" = bot)
-var seat_steam_id: Array[int] = []   ## per-seat Steam ID, 0 = bot
-var seat_peer_id: Array[int] = []    ## per-seat Godot multiplayer peer id (LAN test), 0 = bot
-var seed := 0                        ## shared DurakGame seed so every peer deals identically
-var pending_message := ""            ## one-shot notice for the menu to show after an unexpected return
+var active := false ## launched from a multiplayer lobby
+var num_players := 4
+var local_seat := 0 ## the seat this client controls
+var seat_is_bot: Array[bool] = []
+var player_names: Array[String] = [] ## "" = bot
+var seat_steam_id: Array[int] = [] ## 0 = bot
+var seat_peer_id: Array[int] = [] ## LAN test only, 0 = bot
+var seed := 0 ## same seed so every peer deals identically
+var pending_message := "" ## notice for the menu after an unexpected return
 
 
 func _reset(players: int) -> void:
@@ -34,7 +34,6 @@ func configure_singleplayer(players: int = 4) -> void:
 	player_names[0] = "You"
 
 
-## seat_map: { steam_id:int -> seat:int }, names: { steam_id:int -> String }.
 func configure_multiplayer(seat_map: Dictionary, names: Dictionary, my_steam_id: int, game_seed: int, players: int) -> void:
 	active = true
 	seed = game_seed
@@ -50,15 +49,13 @@ func configure_multiplayer(seat_map: Dictionary, names: Dictionary, my_steam_id:
 			local_seat = seat
 
 
-## No-Steam local test transport (see menu.gd's --lan-host / --lan-join):
-## host always seat 0, each guest the seat it asked for. Every seat is a
-## person; a guest that never shows up (or drops) is handed to a bot.
+## No-Steam LAN test: host is seat 0, guests pick theirs. Missing guests become bots.
 func configure_lan_test(seat: int, players := 2) -> void:
 	active = true
-	seed = 918273645 # fixed - every side just needs to match, not be unpredictable
+	seed = 918273645 # only needs to match on every side
 	_reset(players)
 	local_seat = seat
 	for s in num_players:
 		seat_is_bot[s] = false
 		player_names[s] = "Host" if s == 0 else "Guest %d" % s
-	seat_peer_id[0] = 1 # ENet server is always peer id 1; guests fill theirs in when they report in
+	seat_peer_id[0] = 1 # ENet server is always peer 1

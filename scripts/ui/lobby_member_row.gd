@@ -1,13 +1,11 @@
 extends HBoxContainer
-## One row in the lobby ROOM screen's member list: name, a seat picker, a Ready toggle.
+## One lobby member row: name, seat picker, Ready toggle.
 
 signal seat_picked(seat: int)
 signal ready_toggled(on: bool)
 
 
-## `member`: one entry of SteamLobby.members. `mine`: this row is the local
-## player's own, so its controls are interactive. `taken`: SteamLobby.seats_taken().
-## `seats`: how many seats this lobby's game has (SteamLobby.player_count).
+## `mine`: the local player's row, so it's interactive. `taken`: SteamLobby.seats_taken().
 func setup(member: Dictionary, mine: bool, taken: Dictionary, seats: int) -> void:
 	var name_label: Label = $NameLabel
 	var seat_pick: OptionButton = $SeatPick

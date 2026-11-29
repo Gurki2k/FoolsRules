@@ -1,14 +1,14 @@
 extends CanvasLayer
-## Autoload: every scene change goes through Transition.change_scene(path), behind a soot swipe.
+## Autoload: scene changes go through change_scene(path), behind a swipe.
 
 signal finished
 
 const COVER_SECONDS := 0.4
 const REVEAL_SECONDS := 0.6
-const SMOOTH_FRAMES := 6 ## this many quick frames in a row = the new scene has settled
-const SMOOTH_FRAME_MS := 25.0 ## a frame quicker than this counts as "smooth"
-const LOADING_AFTER := 0.25 ## only show LOADING if the wait gets this long (no flash on fast PCs)
-const SAFETY_TIMEOUT := 15.0 ## give up holding after this, whatever happens
+const SMOOTH_FRAMES := 6 ## smooth frames in a row = scene has settled
+const SMOOTH_FRAME_MS := 25.0
+const LOADING_AFTER := 0.25 ## delay before showing LOADING, so fast PCs don't flash it
+const SAFETY_TIMEOUT := 15.0
 
 var busy := false
 var _rect: ColorRect
@@ -23,7 +23,7 @@ func _ready() -> void:
 	_rect = ColorRect.new()
 	_rect.material = _mat
 	_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_rect.mouse_filter = Control.MOUSE_FILTER_STOP # swallow clicks mid-swipe
+	_rect.mouse_filter = Control.MOUSE_FILTER_STOP # block clicks mid-swipe
 	_rect.visible = false
 	add_child(_rect)
 	_loading = Label.new()
@@ -53,8 +53,7 @@ func change_scene(path: String) -> void:
 	finished.emit()
 
 
-## Hold the cover until the new scene is ready and running smoothly, however
-## long that takes on this machine; LOADING fades in if it's a noticeable wait.
+## Hold the cover until the new scene runs smoothly. LOADING shows on long waits.
 func _wait_until_ready() -> void:
 	var start := Time.get_ticks_msec()
 	var smooth := 0
@@ -76,13 +75,13 @@ func _wait_until_ready() -> void:
 				_loading.visible = true
 				create_tween().tween_property(_loading, "modulate:a", 1.0, 0.25)
 			_loading.text = "LOADING" + ".".repeat(1 + int(waited * 3.0) % 3)
-	if showing: # fade it fully out before the swipe moves on
+	if showing:
 		var tw := create_tween()
 		tw.tween_property(_loading, "modulate:a", 0.0, 0.3)
 		await tw.finished
 		_loading.visible = false
 	else:
-		await get_tree().create_timer(0.1).timeout # a beat on full cover
+		await get_tree().create_timer(0.1).timeout
 
 
 func _sweep(from: float, to: float, seconds: float, ease: Tween.EaseType) -> void:

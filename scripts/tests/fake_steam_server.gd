@@ -1,11 +1,11 @@
 extends SceneTree
-## The other half of fake_steam.gd: Steam's lobby service, played locally.
+## Local stand-in for Steam's lobby service (pairs with fake_steam.gd).
 
 const PORT := 27999
 
 var _server := TCPServer.new()
-var _peers: Array = [] # [{tcp, buf, id}]
-var _lobbies := {} # lobby id (String) -> {owner, members: [], data: {}, mdata: {}, max}
+var _peers: Array = []
+var _lobbies := {} # lobby id -> {owner, members, data, mdata, max}
 var _next_lobby := 109775240000000000
 var _idle_limit := 30.0
 var _idle := 0.0
@@ -61,7 +61,7 @@ func _handle(peer: Dictionary, msg: Dictionary) -> void:
 			_tell(me, lid, {ev = "joined", response = 1})
 		"join":
 			if not _lobbies.has(lid):
-				_tell(me, lid, {ev = "joined", response = 2}) # k_EChatRoomEnterResponseDoesntExist
+				_tell(me, lid, {ev = "joined", response = 2}) # doesn't exist
 				return
 			var lobby: Dictionary = _lobbies[lid]
 			if me not in lobby.members:
@@ -90,7 +90,7 @@ func _handle(peer: Dictionary, msg: Dictionary) -> void:
 			_tell(me, "", {ev = "list", lobbies = _lobbies.keys()})
 
 
-## `how`: 2 = left, 4 = disconnected (the game instance went away).
+## `how`: 2 = left, 4 = disconnected.
 func _leave(member: String, lid: String, how: int) -> void:
 	if not _lobbies.has(lid) or member not in _lobbies[lid].members:
 		return

@@ -1,10 +1,8 @@
 class_name Bot
-## Dumb heuristic policy for the AI seats. Phase 4 will make this smarter.
-## For now bots never deflect, and they would rather pass than throw a card in.
+## Simple heuristic AI. Never deflects, prefers passing over throwing in.
 
-## Returns one legal action for whichever bot seat should move now, or {} when
-## every remaining legal action belongs to a seat in `excluded_seats` (a human,
-## local or networked, whose moves this policy must never make on their behalf).
+## One legal action for the bot that should move now, or {} if only `excluded_seats`
+## (humans) have moves.
 static func pick(game: DurakGame, excluded_seats: Array = []) -> Dictionary:
 	var actions: Array[Dictionary] = []
 	for seat in game.num_players:
@@ -15,48 +13,39 @@ static func pick(game: DurakGame, excluded_seats: Array = []) -> Dictionary:
 
 	var trump: int = game.trump_suit
 
-	# 0. Ambient administrative choices (spec 4) cost nothing to resolve and
-	# must not get starved out by an always-busy table - draft picks are
-	# available alongside every other action a seat can take, so with enough
-	# bots that always have *something* tactical to do, one's own pick could
-	# otherwise never bubble up through the priority chain below.
+	# Draft picks first, or a busy table could starve them.
 	var drafts := actions.filter(func(action): return action.type == "draft_pick")
 	if not drafts.is_empty():
-		# Plain randi(), NOT game._rng: bots only run on the host, and their
-		# pick reaches everyone as an ordinary move. Drawing from the shared
-		# game RNG here advanced the host's sequence alone, so the next random
-		# effect (Palm, Holdout, a shuffle) came out different on every other
-		# machine - a desync. Reserve strategy is deferred smartness (see the
-		# class doc), so a uniform random pick is the honest placeholder.
+		# Plain randi(), not game._rng: bots run on the host only, so using the shared
+		# RNG would desync everyone else.
 		return drafts[randi_range(0, drafts.size() - 1)]
-		# A pending special_choice (Palm/Singleout/Stack/Forge) blocks the whole
-		# table exactly like a draft pick does - same ambient-tier treatment.
+		# Pending special choices are handled the same way.
 	var specials := actions.filter(func(action): return action.type == "special_choice")
 	if not specials.is_empty():
-		return specials[randi_range(0, specials.size() - 1)] # plain randi(): see the draft pick above
+		return specials[randi_range(0, specials.size() - 1)] # see above
 
-	# 1. Beat the attack with the cheapest card that does the job.
+	# Defend with the cheapest card that works.
 	var defends := actions.filter(func(action): return action.type == "defend")
 	if not defends.is_empty():
 		return _cheapest(defends, trump)
 
 	var attacks := actions.filter(func(action): return action.type == "attack")
 
-	# 2. Opening the bout: lead the cheapest card (no pass is offered here).
+	# Lead the cheapest card.
 	if game.table.is_empty() and not attacks.is_empty():
 		return _cheapest(attacks, trump)
 
-	# 3. Otherwise rather pass than spend a card...
+	# Prefer passing...
 	var passes := actions.filter(func(action): return action.type == "pass")
 	if not passes.is_empty():
 		return passes[0]
 
-	# 4. ...but if forced to add, throw in the cheapest non-trump.
+	# ...but if forced, throw in the cheapest non-trump.
 	var non_trump_throws := attacks.filter(func(action): return action.card.suit != trump)
 	if not non_trump_throws.is_empty():
 		return _cheapest(non_trump_throws, trump)
 
-	# 5. Give up.
+	# Otherwise take.
 	var takes := actions.filter(func(action): return action.type == "take")
 	if not takes.is_empty():
 		return takes[0]
@@ -77,5 +66,5 @@ static func _cheapest(card_actions: Array, trump: int) -> Dictionary:
 
 static func _card_value(card: CardData, trump: int) -> int:
 	if card.special == &"joker":
-		return 1000  # the power ceiling - always the last resort
+		return 1000
 	return card.rank + (100 if card.suit == trump else 0)

@@ -1,6 +1,6 @@
 #!/bin/bash
-# Pre-game lobby stress: host + 5 guests, random seats (clashes), random churn. $1 = rounds
-# PASS = the host's game starts with all 6 players (no bots); the round stops right there.
+# Pre-game lobby stress: host + 5 guests, seat clashes, churn. $1 = rounds.
+# PASS = the game starts with all 6 players.
 cd "$(dirname "$0")/../.."
 D="${TMPDIR:-/tmp}/foolsrules_st"
 mkdir -p "$D"

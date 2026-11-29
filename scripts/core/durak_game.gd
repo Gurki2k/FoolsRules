@@ -1,24 +1,21 @@
 class_name DurakGame
 extends RefCounted
-## The rules engine: headless perevodnoy (pass-on) Durak plus the special cards' hooks. No UI.
+## Rules engine: headless pass-on Durak plus special card hooks. No UI.
 
 signal state_changed
-signal game_over(loser: int)  # loser == -1 means everyone emptied at once (draw)
+signal game_over(loser: int) # -1 = draw
 
-const HAND_SIZE := 6      # the refill target for a plain hand; _refill_target() may raise/lower it
-const MIN_RANK := 6       # a 4-or-fewer-player game uses the classic 36-card deck (6..A)
-const MIN_RANK_BIG := 2   # 5+ players: full 2..A ranks, and more than one deck if the pool needs it
-const MAX_PLAYERS := 24   # the hard ceiling; the board and balance are only really tuned to ~6
+const HAND_SIZE := 6 # base refill target
+const MIN_RANK := 6 # <=4 players: 36-card deck (6..A)
+const MIN_RANK_BIG := 2 # 5+ players: 2..A, more decks if needed
+const MAX_PLAYERS := 24 # tuned for ~6
 
-const DRAFT_ROUNDS := 6         # spec 4.2: six picks over six rounds
-const RESERVE_CAP := 6          # spec 4.1: up to 6 specials in reserve (a consequence of DRAFT_ROUNDS, not enforced separately)
-const DRAFT_OFFER_SIZE := 3     # spec 4.2: one pick from three
-const DRAFT_CATCHUP_SIZE := 4   # spec 4.3: whoever holds the most cards gets a 4th option
+const DRAFT_ROUNDS := 6
+const RESERVE_CAP := 6 # follows from DRAFT_ROUNDS
+const DRAFT_OFFER_SIZE := 3
+const DRAFT_CATCHUP_SIZE := 4 # the player holding the most cards gets a 4th
 
-## Pool of ids SpecialEffects actually implements, drafted deliberately. Boons
-## only (spec 4.2/4.4 as originally written did include curses; user-requested
-## revision, see the class doc comment) - Payload lives in CURSE_POOL instead.
-## Extend this the instant a new (non-curse) card's behaviour lands.
+## Draftable specials (boons only, curses are seeded into the talon).
 const DRAFT_POOL: Array[StringName] = [
 	&"overwhelm_bulwark", &"light",
 	&"sift", &"barbed_cull", &"greedy_last",
@@ -29,152 +26,100 @@ const DRAFT_POOL: Array[StringName] = [
 	&"denunciation", &"propaganda", &"iron_curtain",
 	&"flame_hazard", &"fallout", &"frostbite", &"blackout", &"purge",
 ]
-## Payload (spec 5) - the family the spec frames as "curses" (4.4, 8.1) - is
-## seeded straight into the talon at deal time instead of drafted; see
-## _seed_talon_curses(). Not offered as a choice at all, boon or otherwise.
+## Curses, seeded into the talon at deal time. See _seed_talon_curses().
 const CURSE_POOL: Array[StringName] = [&"deadweight", &"millstone", &"muzzle"]
-## Spec 4.3's suggested catch-up subset (Bulwark/Light/Cull/Sift), translated to
-## the merged dual-mode ids that actually carry those halves now.
+## Leans defensive, for the catch-up 4th slot.
 const DRAFT_DEFENSIVE_IDS: Array[StringName] = [
 	&"overwhelm_bulwark", &"light", &"barbed_cull", &"sift",
 ]
-## Refill tweaks: fine, but dull - offered at REFILL_WEIGHT the odds of any
-## other card, and not at all once the talon is too thin to refill from.
+## Dull refill cards: offered at REFILL_WEIGHT odds, and not when the talon is thin.
 const REFILL_IDS: Array[StringName] = [&"light", &"greedy_last", &"barbed_cull", &"ration_card"]
 const REFILL_WEIGHT := 0.35
 
 enum Phase { ATTACK, DEFEND, TAKING, SPECIAL_CHOICE, GAME_OVER }
 
-## Special-card effect trigger points (spec 9). Event triggers fire through
-## _fire() at the moment named; "while held" modifiers are queried instead, via
-## _refill_target() / _attack_cap().
+## Special card trigger points, fired through _fire(). While-held effects are
+## queried instead (_refill_target / _attack_cap).
 enum Trigger {
-	ON_REFILL,           # a seat just drew its refill                     ctx = {seat, drawn}
-	ON_PICKUP,           # a seat took the table into its hand             ctx = {seat, cards}
-	ON_DEFENSE_SUCCESS,  # a bout resolved, defender beat it all           ctx = {defender, attacks, defenses}
-	ON_DEFENSE_PLAYED,   # a defend card was placed                        ctx = {seat, card, target}
-	ON_THROW_IN,         # an attack/throw-in card was placed              ctx = {seat, card}
-	ON_ATTACK_END,       # a bout is being halted early by a card          ctx = {defender, beaten}
+	ON_REFILL, # ctx = {seat, drawn}
+	ON_PICKUP, # ctx = {seat, cards}
+	ON_DEFENSE_SUCCESS, # ctx = {defender, attacks, defenses}
+	ON_DEFENSE_PLAYED, # ctx = {seat, card, target}
+	ON_THROW_IN, # ctx = {seat, card}
+	ON_ATTACK_END, # ctx = {defender, beaten}
 }
 
 var num_players: int
-var hands: Array[Array] = []      # hands[seat] : Array[CardData]
-var deck: Array[CardData] = []    # talon; draw from the back. deck[0] is the trump card.
+var hands: Array[Array] = []
+var deck: Array[CardData] = [] # draw from the back, deck[0] is the trump card
 var discard: Array[CardData] = []
-## Out of the game for good (Flame Hazard, Purge) - still counted by
-## total_card_count(), so card conservation keeps holding.
+## Out of the game for good. Still counted for card conservation.
 var burned: Array[CardData] = []
-## Stuck to the table edge between bouts (Spilt Samogon): [{card, bouts}].
-## `bouts` counts down at every bout boundary; at 0 the card rejoins the next
-## attack (see _resurface_stuck()). Counted by total_card_count().
+## Spilt Samogon cards on the table edge: [{card, bouts}]. At 0 they rejoin the
+## next attack (_resurface_stuck()).
 var stuck: Array[Dictionary] = []
-var trump_card: CardData          # kept for display after it is drawn
+var trump_card: CardData # kept for display after it's drawn
 var trump_suit: int
 
 # Current bout
-var table: Array[Dictionary] = []  # [{attack: CardData, defense: CardData|null}, ...]
-var attacker: int                  # primary attacker (opens the bout, refills first)
+var table: Array[Dictionary] = [] # [{attack, defense|null}, ...]
+var attacker: int # opens the bout, refills first
 var defender: int
 var phase: int = Phase.ATTACK
-var attack_limit: int              # max cards on the table this bout; set when the defender is set
-var passed: Dictionary = {}        # seat -> true, cleared on every change to the table
+var attack_limit: int # set when the defender is set
+var passed: Dictionary = {} # cleared on every table change
 
-var is_out: Array[bool] = []       # finished the game (empty hand, empty talon)
-var finish_order: Array[int] = []  # seats in the order they went out; the durak is last
+var is_out: Array[bool] = [] # empty hand, empty talon
+var finish_order: Array[int] = [] # durak is last
 var loser: int = -1
 var seed_used: int
 
-## Short human-readable notes on what a special just did (e.g. "P2's Cull
-## discards a 6C"). Cleared at the top of every apply_action(); the view drains
-## it after animating to show a toast. Empty in vanilla play.
+## Public notes on what specials just did. Cleared each apply_action().
 var effect_log: Array[String] = []
 
-## Same idea as effect_log, but seat-scoped (Mirror's peeks): {seat, text}
-## entries meant for that one seat's eyes only, not a table-wide toast.
-## Cleared at the top of every apply_action() alongside effect_log.
+## Private notes for one seat (Mirror's peeks): {seat, text}.
 var private_log: Array[Dictionary] = []
 
-## Pending mid-effect player choice (Palm/Singleout/Stack/Forge) - {} = none.
-## Set via _request_special_choice(), which blocks the whole table exactly
-## like a draft pick does (get_legal_actions() returns [] for every other
-## seat) until the deciding seat submits a "special_choice" action. See
-## _apply_special_choice() and SpecialEffects.special_choice_actions()/
-## apply_special_choice() - this class only hosts the pause/resume plumbing,
-## never what a specific kind of choice means (spec 9: data/behaviour split).
-## May also carry a `pending_fire` key (set by _fire()) when a second
-## choice-requesting card was still waiting its turn in the same batch (two
-## Forge cards drawn in one refill, say) - replayed by _apply_special_choice()
-## once this choice resolves.
+## Pending special choice, {} = none. Blocks the whole table until the deciding seat
+## answers. `pending_fire` holds other cards from the same batch still waiting their turn.
 var _special_choice: Dictionary = {}
 
-## Seating-order indirection for Scramble/Turnabout (spec 5, Deflect) - a
-## permutation of every seat 0..num_players-1 (is_out seats stay IN it,
-## exactly like the old raw "(seat+1) % num_players" walk never removed them
-## either) plus a direction. _next_active()/_step_seat() are the only things
-## that read these; every other caller is unaffected. In the default (no
-## Scramble/Turnabout ever played) case this produces byte-for-byte the same
-## sequence as the old modulo walk - see _next_active()'s own doc comment.
+## Seat order for Scramble/Turnabout. Only _next_active()/_step_seat() read it.
 var _turn_order: Array[int] = []
 var _turn_direction: int = 1
 
-## {card, rank, suit} - Forge's "until end of round" temporary rank/suit copy,
-## reverted the instant the current bout resolves (_resolve_bout()). A card
-## can only hold one live override at a time in practice (Forge picks a fresh
-## target each time it fires, and a round always ends before the same card
-## could be forged twice) but this is a list for safety, not an assumption.
+## Forge/Propaganda overrides {card, rank, suit}, reverted when the bout resolves.
 var _forge_overrides: Array[Dictionary] = []
 
-# One-shot modifier slots a special writes into and the engine consumes once.
-# Kept generic - this is plumbing any future on-play modifier can reuse, not
-# behaviour itself (spec 9: data, not code); it just happens that Greedy/Last/
-# Barbed/Muzzle are the only current writers.
-var _refill_target_override: Dictionary = {}  # seat -> target, consumed by _refill_target()
-var _refill_priority_seat: int = -1           # this seat refills first, this round only
-var _refill_last_seat: int = -1               # this seat refills last, this round only
-var _throw_in_locked: Dictionary = {}         # seat -> true: no attack/throw-in this bout
-var joker_shut := false                       # the Joker went down this bout: no more attacks or throw-ins
-var _refill_from_discard: Dictionary = {}     # seat -> true: picks this round's refill from the discard (Black Market)
-var _denounced_seat: int = -1                 # defends the next bout (Denunciation), -1 = none
-var _last_throw_in_special: StringName = &""  # most recent special thrown in with a throw-in effect (Samizdat)
-var _reserve_drawn_this_round: Dictionary = {} # seat -> true: already drew its one queued reserve card this round
+# One-shot modifiers a special writes and the engine consumes once.
+var _refill_target_override: Dictionary = {} # consumed by _refill_target()
+var _refill_priority_seat: int = -1 # this round only
+var _refill_last_seat: int = -1 # this round only
+var _throw_in_locked: Dictionary = {} # Iron Curtain, this bout only
+var joker_shut := false # no more attacks this bout
+var _refill_from_discard: Dictionary = {} # Black Market
+var _denounced_seat: int = -1 # Denunciation, -1 = none
+var _last_throw_in_special: StringName = &"" # for Samizdat
+var _reserve_drawn_this_round: Dictionary = {} # one reserve draw per round
 
-## Reserve (spec 4). Always allocated (one empty array per seat), even in
-## vanilla play, so get_legal_actions()/etc. never need an `effects != null`
-## guard just to index them - _generate_draft_offers() is the only thing that
-## ever actually populates them, and it's a no-op while effects is null.
-var reserves: Array[Array] = []       # reserves[seat] : Array[CardData], each is_special(), <= RESERVE_CAP
-var draft_offers: Array[Array] = []   # draft_offers[seat] : Array[CardData] currently offered, [] = none pending
-var draft_picks_used: Array[int] = [] # lifetime picks made per seat, capped at DRAFT_ROUNDS
-var reserve_cards_created := 0        # running count - total_card_count()'s conserved total grows by this many
+## Reserve, one array per seat even in vanilla play so nothing needs a null guard.
+var reserves: Array[Array] = [] # <= RESERVE_CAP
+var draft_offers: Array[Array] = [] # [] = none pending
+var draft_picks_used: Array[int] = []
+var reserve_cards_created := 0 # card conservation total grows by this
 
-# Staged refill (spec 4.1's "talon or reserve" choice needs the engine to be
-# able to pause mid-refill for a decision, unlike the single synchronous pass
-# vanilla refill used to be). See _resolve_bout()/_advance_refill().
-var _refill_pending: Array[int] = []  # seats still to refill this bout, in order
+# Refills are staged so they can pause for a choice (Forge, Black Market).
+var _refill_pending: Array[int] = []
 
-## A copy of _refill_pending's order at the moment it was built for the bout
-## that just resolved, kept around (not drained) purely so the view can
-## sequence its refill *animation* in the same order the engine actually
-## refilled in - not read by anything in this class. Re-derives seating order
-## with raw "(seat+1) % num_players" arithmetic instead of _step_seat() would
-## get it wrong once Scramble/Turnabout have touched _turn_order/_turn_direction.
+## This bout's refill order, kept for the view's animation.
 var last_refill_order: Array[int] = []
-var _pending_attacker: int = -1       # staged attacker for the bout about to start, once refills finish
+var _pending_attacker: int = -1 # next attacker, once refills finish
 
-## Spec 4.2's draft happens once per "round" - resolved as once per full lap
-## of the attacker rotation, not once per bout (user-requested: otherwise it'd
-## fire on every single bout, which is far too often). "Attacker" doesn't
-## rotate cleanly seat-by-seat though - a defender who beats everything leads
-## the very next bout too - so a lap is tracked as "every still-drafting active
-## seat has led at least one bout since the last round", not "the rotation
-## reached back to a specific seat" (which could refire every single bout if
-## one seat keeps winning and re-leading, without a lap actually happening).
-var _cycle_seen_attackers: Dictionary = {}  # seat -> true, cleared each time a round fires
+## Draft fires once per lap: every drafting seat has led a bout since the last one.
+var _cycle_seen_attackers: Dictionary = {}
 
-## Set to a SpecialEffects instance to switch the roguelike layer on. null =
-## pure vanilla: _fire() is a no-op and the query hooks return plain values.
-## Passed into _init(), not assigned after, because specials are physically
-## part of the deck (spec 3.1) - _build_and_deal() needs to know before it runs.
+## SpecialEffects instance, or null for vanilla. Passed to _init() since specials
+## are part of the deck from the deal.
 var effects: Object = null
 
 var _rng := RandomNumberGenerator.new()
@@ -196,19 +141,13 @@ func get_legal_actions(seat: int) -> Array[Dictionary]:
 	if phase == Phase.GAME_OVER or is_out[seat]:
 		return actions
 
-	# Draft picks (spec 4.2: "simultaneous, all players at once") pause
-	# everything else the instant any seat has a pending offer - the whole
-	# table is blocked on the draft resolving, not just the offered seats,
-	# until every offer from this round is claimed.
+	# A pending draft blocks everything else, for everyone.
 	if _draft_pause_active():
 		for card in draft_offers[seat]:
 			actions.append({type = "draft_pick", player = seat, card = card})
 		return actions
 
-	# A mid-effect player choice (Palm/Singleout/Stack/Forge) pauses the whole
-	# table exactly like a draft pick does - see _special_choice's own doc
-	# comment. What the choice actually offers is SpecialEffects' call, not
-	# this engine's - it only knows a choice is pending and who owns it.
+	# So does a pending special choice.
 	if phase == Phase.SPECIAL_CHOICE:
 		if seat == _special_choice.seat and effects != null:
 			return effects.special_choice_actions(_special_choice, self, seat)
@@ -221,8 +160,7 @@ func get_legal_actions(seat: int) -> Array[Dictionary]:
 					for card in hands[seat]:
 						if card.beats(table[slot].attack, trump_suit) and _can_play_defense(card):
 							actions.append({type = "defend", player = seat, card = card, target = slot})
-					# Rebound (spec 5, Deflect): instead of beating this slot,
-					# send it back to whoever threw it - see _apply_rebound().
+					# Rebound: send it back instead of beating it
 					if _can_rebound(slot):
 						for card in hands[seat]:
 							if card.special == &"riveted_rebound" and card.status != &"frozen":
@@ -239,33 +177,27 @@ func get_legal_actions(seat: int) -> Array[Dictionary]:
 						continue
 					if hands[landing].size() >= table.size() + 1:
 						actions.append({type = "deflect", player = seat, card = card})
-			# "take" only means something while a card is still unbeaten; once the
-			# defence is complete the bout just waits for the attackers to pass.
-			# Compel (spec 5, Table-shape) removes it while a full defense is
-			# still legally possible - see _can_take().
+			# take only while something's unbeaten. Compel can block it.
 			if _unbeaten_count() > 0 and _can_take():
 				actions.append({type = "take", player = seat})
 		return actions
 
-	# attacking side: everyone who is not the defender
+	# attacking side
 	if table.is_empty():
-		# opening the bout: only the primary attacker, one card to start
-		# Muzzle / Iron Curtain lock *throw-ins* only - the lead isn't a throw-in,
-		# and blocking it could leave nobody able to move (e.g. the only other
-		# seat left holds just the Joker, which can't lead either).
+		# lead: primary attacker only. Muzzle/Iron Curtain block throw-ins, never the lead,
+		# or nobody might be able to move.
 		if seat == attacker and _can_add_attack(seat):
 			for card in hands[seat]:
 				if _can_play_attack(card, true):
 					actions.append({type = "attack", player = seat, card = card})
 		return actions
 
-	# bout in progress (defender is beating cards off or taking): throw in a card
-	# of a rank already on the table, or pass
+	# throw in a rank already on the table, or pass
 	if joker_shut:
 		return actions
 	if _can_add_attack(seat) and not _throw_in_locked.has(seat) and not is_muzzled(seat):
 		var ranks_on_table := _table_ranks()
-		var any_rank: bool = effects != null and effects.any_rank_throw_in(self)  # Blackout
+		var any_rank: bool = effects != null and effects.any_rank_throw_in(self) # Blackout
 		for card in hands[seat]:
 			if (any_rank or card.rank in ranks_on_table) and _can_play_attack(card, false):
 				actions.append({type = "attack", player = seat, card = card})
@@ -289,7 +221,7 @@ func is_finished() -> bool:
 	return phase == Phase.GAME_OVER
 
 
-func total_card_count() -> int:  # invariant helper: always == pool_size() + reserve_cards_created
+func total_card_count() -> int: # always == pool_size() + reserve_cards_created
 	var total := deck.size() + discard.size() + burned.size() + stuck.size()
 	for pair in table:
 		total += 1
@@ -335,9 +267,7 @@ func _build_and_deal() -> void:
 		draft_picks_used.append(0)
 		_turn_order.append(seat)
 
-	# spec 3.5: cards in circulation set the match clock (pool_size = 6/player + 12).
-	# <=4 players: the classic single 36-card deck. 5+: full 2..A ranks, and as
-	# many stacked decks as the pool needs (so 7+ players draw with duplicates).
+	# <=4 players: one 36-card deck. 5+: 2..A, stacking decks as needed.
 	var min_rank := MIN_RANK if num_players <= 4 else MIN_RANK_BIG
 	var per_deck := 4 * (15 - min_rank)
 	var decks := maxi(1, ceili(float(pool_size()) / per_deck))
@@ -360,23 +290,16 @@ func _build_and_deal() -> void:
 	attacker = _find_first_attacker()
 	defender = _next_active(attacker)
 	_set_attack_limit()
-	_generate_draft_offers()  # spec 4.2: round 1's offers fire immediately, no lap to wait for yet
+	_generate_draft_offers() # round 1's offers fire right away
 
 
-## spec 3.5: 6 per player plus a 12-card buffer.
+## 6 per player plus 12.
 func pool_size() -> int:
 	return 6 * num_players + 12
 
 
-## Swaps a handful of ordinary talon cards for manufactured curses (spec 5,
-## Payload) - a true swap, not an addition, so pool_size()'s count and spec
-## 3.5's clock are untouched (see the class doc comment for why curses live
-## here instead of in the draft). Index 0 is left alone: it becomes
-## trump_card right after this runs, and a curse as the trump indicator would
-## be a purely cosmetic oddity but a needless one. One curse per two seats,
-## rounded up - occasional hazard texture, not a wall of them - each an
-## independent random pick off CURSE_POOL so duplicates can happen, same as
-## the draft already allows for boons. No-op in vanilla play (effects null).
+## Swap some talon cards for curses (a swap, so the pool size holds). One curse per
+## two seats, rounded up. Index 0 is skipped since it becomes the trump card.
 func _seed_talon_curses() -> void:
 	if effects == null or CURSE_POOL.is_empty() or deck.size() < 2:
 		return
@@ -386,53 +309,34 @@ func _seed_talon_curses() -> void:
 	for i in count:
 		var id: StringName = CURSE_POOL[_rng.randi_range(0, CURSE_POOL.size() - 1)]
 		deck[slots[i]] = _make_special_card(id)
-	# spec 5: the Joker - unique, in the talon, never drafted. Same true swap.
+	# the Joker, swapped in the same way
 	deck[slots[count]] = CardData.new(0, CardData.JOKER_RANK, &"joker")
 
 
 # --------------------------------------------------------------- reserve / draft
 
-## True while any seat has a draft offer it hasn't picked from yet - spec
-## 4.2's "simultaneous, all players at once" is enforced by get_legal_actions()
-## refusing everything except draft_pick, for everyone, while this holds.
+## True while any seat has an unpicked draft offer.
 func _draft_pause_active() -> bool:
 	for seat in num_players:
-		# An is_out seat's own get_legal_actions() short-circuits to empty
-		# before it ever reaches its draft_offers - so a stray offer left on an
-		# eliminated seat (should be cleared by _update_out(), but be defensive)
-		# would otherwise be permanently unclaimable, deadlocking every other
-		# seat forever since this would never stop seeing it as pending.
+		# an out seat can't pick, so its offer must not block the table
 		if not is_out[seat] and not draft_offers[seat].is_empty():
 			return true
 	return false
 
 
-## Fires _generate_draft_offers() once a full lap has elapsed: every active,
-## still-drafting seat has led at least one bout since the last round (see
-## _cycle_seen_attackers' own doc comment for why "the same seat leads again"
-## isn't the right signal). Call for every bout after the opening deal.
+## Draft once a full lap has passed. See _cycle_seen_attackers.
 func _maybe_generate_draft_offers(current_attacker: int) -> void:
 	_cycle_seen_attackers[current_attacker] = true
 	for seat in num_players:
 		if is_out[seat] or draft_picks_used[seat] >= DRAFT_ROUNDS:
 			continue
 		if not _cycle_seen_attackers.has(seat):
-			return  # still waiting on this seat to lead a bout this lap
+			return
 	_cycle_seen_attackers.clear()
 	_generate_draft_offers()
 
 
-## Every active seat still drafting (up to DRAFT_ROUNDS picks) is shown fresh
-## specials and picks one via a "draft_pick" action - see
-## get_legal_actions()/_apply_draft_pick(). No-op entirely while effects is
-## null (vanilla), or once the talon's empty (spec 4.5: "no new specials enter
-## play" past that point - drafted cards are manufactured on the spot, not
-## part of pool_size()'s count, so without this the pool would be unbounded,
-## just gated by DRAFT_ROUNDS rather than by cards actually in circulation).
-## A pending offer already made before the talon ran dry stays pickable - this
-## only stops *new* ones from being generated. Call via
-## _maybe_generate_draft_offers(), not directly - this itself doesn't gate on
-## the once-per-round cadence.
+## Offer fresh specials to every seat still drafting. Stops once the talon is empty.
 func _generate_draft_offers() -> void:
 	if effects == null or deck.is_empty():
 		return
@@ -444,13 +348,10 @@ func _generate_draft_offers() -> void:
 		draft_offers[seat] = _roll_offer(seat, size)
 
 
-## Spec 4.3: the seat holding the most cards gets a 4th draft option - but
-## only when someone's actually ahead of the pack (a fresh deal, or several
-## seats tied at the top, isn't "the player currently holding the most cards",
-## it's just the shape of a normal hand). Ties for the max break to the lowest
-## seat number. -1 if nobody's still drafting, or nobody's actually struggling.
+## The seat with the most cards gets a 4th option, but only if someone's actually
+## ahead. Ties go to the lowest seat. -1 = nobody.
 func _catchup_seat() -> int:
-	var sizes := {}  # seat -> hand size, insertion order == seat order
+	var sizes := {}
 	for seat in num_players:
 		if is_out[seat] or draft_picks_used[seat] >= DRAFT_ROUNDS:
 			continue
@@ -477,7 +378,7 @@ func _roll_offer(seat: int, size: int) -> Array[CardData]:
 		var id := _pick_weighted(pool)
 		pool.erase(id)
 		chosen.append(id)
-	if size > DRAFT_OFFER_SIZE:  # spec 4.3: the 4th, catch-up slot leans defensive
+	if size > DRAFT_OFFER_SIZE: # the catch-up slot leans defensive
 		var defensive: Array[StringName] = DRAFT_DEFENSIVE_IDS.filter(
 			func(id): return id not in chosen and (refills_ok or id not in REFILL_IDS))
 		if defensive.is_empty():
@@ -502,10 +403,7 @@ func _pick_weighted(pool: Array) -> StringName:
 	return pool[-1]
 
 
-## A freshly manufactured special card for the draft. Not part of pool_size()'s
-## count - the reserve is a genuinely separate supply (see the class doc
-## comment). Rank is the catalogue's rank_hint (spec 3.1: rank is the price);
-## suit is random and otherwise meaningless for a special.
+## A new special for the draft. Rank is its rank_hint, suit is random.
 func _make_special_card(id: StringName) -> CardData:
 	var rank: int = clampi(SpecialCards.DEFS[id].rank_hint, MIN_RANK, 14)
 	return CardData.new(_rng.randi_range(0, 3), rank, id)
@@ -536,15 +434,8 @@ func _find_first_attacker() -> int:
 
 # ------------------------------------------------------------------ rules helpers
 
-## Steps through _turn_order (Scramble/Turnabout, spec 5, Deflect) by
-## _turn_direction, skipping is_out seats, until it finds a live one or has
-## walked the whole table back to after_seat (mirrors the old raw
-## "(seat+1) % num_players" walk's own fallback exactly). In the untouched
-## case (_turn_order == range(num_players), _turn_direction == 1, the state
-## every game starts in and stays in unless Scramble/Turnabout is actually
-## drafted and played) this produces byte-for-byte the same sequence as that
-## old walk - the entire rest of the engine leans on _next_active constantly,
-## so this had to stay provably identical for the common case.
+## Next live seat in _turn_order / _turn_direction. Identical to a plain
+## (seat+1) % n walk until Scramble/Turnabout changes things.
 func _next_active(after_seat: int) -> int:
 	var n := _turn_order.size()
 	var pos := _turn_order.find(after_seat)
@@ -557,10 +448,7 @@ func _next_active(after_seat: int) -> int:
 	return after_seat
 
 
-## Same walk as _next_active but without the is_out skip - one raw step in
-## turn order. Used only for building this bout's refill order (_resolve_bout),
-## which needs every seat in rotation position, is_out or not, exactly like
-## the old raw "(seat+1) % num_players" it replaces.
+## One raw step in turn order, out seats included. For building the refill order.
 func _step_seat(seat: int) -> int:
 	var n := _turn_order.size()
 	var idx := ((_turn_order.find(seat) + _turn_direction) % n + n) % n
@@ -592,13 +480,7 @@ func _table_ranks() -> Array:
 	return ranks.keys()
 
 
-## Sticky pass (house rule): once a seat declines to add a card this bout, it
-## stays declined - re-asking it every time someone else adds a card that
-## changes nothing for THEM would just be noise. Only reopened when a card
-## just placed introduces a rank that wasn't on the table a moment ago (a
-## genuinely new throw-in opportunity, not a second copy of one already
-## offered and declined), and then only for seats who actually hold that rank -
-## a new option someone else can use doesn't reopen anyone else's decision.
+## Sticky pass: a seat that passed stays passed, unless a new rank lands that it holds.
 func _reopen_pass_for_new_ranks(ranks_before: Array) -> void:
 	var new_ranks: Array = []
 	for rank in _table_ranks():
@@ -619,27 +501,15 @@ func _can_add_attack(seat: int) -> bool:
 	return table.size() < _current_attack_cap()
 
 
-## `attack_limit` is frozen once at bout start (see _set_attack_limit) so it
-## never double-counts a card the defender has already spent defending. A
-## table-shape special played mid-bout (Overwhelm as an attack, Bulwark as a
-## defense) needs to take effect the instant it lands though, so this re-derives
-## the *live* cap from it on every call by rescanning the table - cheap, the
-## table is always small - instead of ever re-touching hand size.
+## Live attack cap: attack_limit plus any Overwhelm/Bulwark now on the table.
 func _current_attack_cap() -> int:
 	if effects == null:
 		return attack_limit
 	return effects.attack_cap(defender, self, attack_limit)
 
 
-## Standard perevod: you can pass the whole pile on as long as every card on
-## the table is the lead rank and nothing has been beaten yet - same-rank
-## throw-ins (from anyone) don't lock it, a defence or an off-rank card does.
-## Riveted (spec 5, Deflect) vetoes it outright while it's anywhere unbeaten
-## on the table. The landing seat's own legality (enough cards, not the
-## thrower/attacker) depends on which specific card gets played - Sidestep's
-## any-rank override and Ricochet's skip-one-more landing both change per
-## card - so that part is checked by the caller, per card, via
-## _deflect_rank_ok()/_deflect_landing().
+## Pass-on is allowed while every card is the lead rank and nothing's beaten.
+## Riveted blocks it. Per-card checks are in _deflect_rank_ok()/_deflect_landing().
 func _can_deflect() -> bool:
 	if phase != Phase.DEFEND or table.is_empty():
 		return false
@@ -654,16 +524,14 @@ func _can_deflect() -> bool:
 	return true
 
 
-## Sidestep (spec 5, Table-shape defense half): this specific card may deflect
-## regardless of rank. Default false.
+## Sidestep: may deflect with any rank.
 func _deflect_rank_ok(card: CardData) -> bool:
 	if effects == null:
 		return false
 	return effects.can_deflect_any_rank(card, self)
 
 
-## Ricochet (spec 5, Deflect defense half): playing this specific card as the
-## deflect skips one further seat than usual. Default: the very next seat.
+## Ricochet: lands one seat further.
 func _deflect_landing(card: CardData) -> int:
 	var landing := _next_active(defender)
 	if effects != null and effects.deflect_skips_one(card, self):
@@ -671,27 +539,19 @@ func _deflect_landing(card: CardData) -> int:
 	return landing
 
 
-## Compel (spec 5, Table-shape): the defender may not concede while a
-## Compel-marked attack sits unbeaten on the table AND a complete defense is
-## still legally possible (spec's own wording - a Compel attack the defender
-## genuinely can't fully answer doesn't trap them). Default true.
+## Compel can block taking.
 func _can_take() -> bool:
 	if effects == null:
 		return true
 	return effects.can_take(self)
 
 
-## Rebound (spec 5, Deflect defense half): may `slot` be sent back to whoever
-## threw it instead of being beaten? Once per attack card (tracked on the
-## table entry itself), and only while it's still unbeaten.
+## Rebound: once per attack card, while it's unbeaten.
 func _can_rebound(slot: int) -> bool:
 	return table[slot].defense == null and not table[slot].get("rebounded", false)
 
 
-## Simple bipartite matching (Kuhn's algorithm) - can `seat` beat every
-## currently-unbeaten attack with a distinct card from its own hand? Compel's
-## only consumer; the table is always small (attack_limit-bounded), so a
-## plain augmenting-path search is more than fast enough.
+## Can `seat` beat every unbeaten attack with distinct cards? (bipartite matching, for Compel)
 func _can_full_defense(seat: int) -> bool:
 	var unbeaten: Array[int] = []
 	for i in table.size():
@@ -699,7 +559,7 @@ func _can_full_defense(seat: int) -> bool:
 			unbeaten.append(i)
 	if unbeaten.is_empty():
 		return true
-	var assigned := {}  # slot -> hand index
+	var assigned := {} # slot -> hand index
 	for slot in unbeaten:
 		if not _try_assign_defense(seat, slot, assigned, {}):
 			return false
@@ -740,16 +600,13 @@ func _apply_attack(seat: int, card: CardData) -> void:
 		phase = Phase.DEFEND
 	state_changed.emit()
 	_fire(Trigger.ON_THROW_IN, [card], {seat = seat, card = card})
-	# Palm/Singleout/Stack (spec 5) can pause here for a player choice - resumes
-	# via _apply_special_choice(then="attack_resolve"), which finishes this
-	# exact tail below on our behalf once the choice is made.
+	# a special choice pauses here, resumed via _apply_special_choice("attack_resolve")
 	if phase == Phase.SPECIAL_CHOICE:
 		return
 	_resolve_after_throw_in()
 
 
-## Shared tail of _apply_attack()/_apply_special_choice(): a throw-in can be
-## the last possible attack (hand emptied, or table full).
+## Shared tail after a throw-in: it may have been the last possible attack.
 func _resolve_after_throw_in() -> void:
 	if phase == Phase.TAKING:
 		_maybe_resolve_taking()
@@ -765,19 +622,14 @@ func _apply_defend(seat: int, card: CardData, target: int) -> void:
 	state_changed.emit()
 	_fire(Trigger.ON_DEFENSE_PLAYED, [card], {seat = seat, card = card, target = target})
 	if card.special == &"joker" and phase == Phase.DEFEND and not joker_shut:
-		# The Joker beats its card like any other defence and shuts the attack:
-		# nobody may attack or throw in for the rest of this bout. Whatever is
-		# still open has to be beaten (or taken) as normal.
+		# The Joker beats its card and shuts the attack. What's left still has to be
+		# beaten or taken.
 		joker_shut = true
 		effect_log.append("Joker shuts the attack: no more throw-ins")
 	_maybe_resolve_defense()
 
 
-## Rebound (spec 5, Deflect): instead of beating `slot`, send its attack card
-## back to whoever threw it and spend the Rebound card itself. Simplification
-## from the spec's literal "they must now defend it" (which would need a
-## per-slot defender the engine's single `defender` field can't represent) -
-## documented in the class doc comment.
+## Rebound: send `slot`'s attack back to its thrower and spend the Rebound card.
 func _apply_rebound(seat: int, card: CardData, slot: int) -> void:
 	var pair: Dictionary = table[slot]
 	var thrower: int = pair.thrower
@@ -795,8 +647,8 @@ func _apply_deflect(seat: int, card: CardData) -> void:
 	var ranks_before := _table_ranks()
 	hands[seat].erase(card)
 	table.append({attack = card, defense = null, thrower = seat, rebounded = false})
-	defender = _deflect_landing(card)  # old defender is now just an attacker
-	_set_attack_limit()                # cap now follows the new defender's hand
+	defender = _deflect_landing(card) # old defender becomes an attacker
+	_set_attack_limit()
 	_reopen_pass_for_new_ranks(ranks_before)
 	state_changed.emit()
 	_fire(Trigger.ON_THROW_IN, [card], {seat = seat, card = card})
@@ -827,14 +679,8 @@ func _apply_draft_pick(seat: int, card: CardData) -> void:
 	state_changed.emit()
 
 
-## Pauses the whole table on a mid-effect player choice (Palm/Singleout/Stack/
-## Forge) - see _special_choice's own doc comment. `then` names what to
-## resume once the choice is fully resolved: "attack_resolve"
-## (_resolve_after_throw_in, for a choice raised from _apply_attack), "none"
-## (nothing left to do, for one raised from _apply_deflect), or
-## "refill_continue" (_advance_refill, for Forge). Call this from
-## SpecialEffects.handle(), never apply the choice's effect directly there -
-## that's this class's job, once the seat actually answers.
+## Pause the table for a special choice. `then` = what to resume afterwards:
+## "attack_resolve", "refill_continue" or "none".
 func _request_special_choice(seat: int, kind: String, data: Dictionary, then: String) -> void:
 	_special_choice = {seat = seat, kind = kind, then = then, resume_phase = phase}
 	for key in data:
@@ -843,9 +689,7 @@ func _request_special_choice(seat: int, kind: String, data: Dictionary, then: St
 	state_changed.emit()
 
 
-## Applies one step of a pending special choice via SpecialEffects (spec 9:
-## behaviour lives there, not here) and, once SpecialEffects reports it fully
-## resolved, resumes whatever apply_* call was paused waiting on it.
+## Apply one choice step via SpecialEffects. Resume the paused action once resolved.
 func _apply_special_choice(action: Dictionary) -> void:
 	var then: String = _special_choice.then
 	var resume_phase: int = _special_choice.resume_phase
@@ -854,18 +698,18 @@ func _apply_special_choice(action: Dictionary) -> void:
 		done = effects.apply_special_choice(_special_choice, self, action.player, action)
 	state_changed.emit()
 	if not done:
-		return  # still mid multi-step choice (Stack's repeated picks, Forge's target-then-source)
+		return # multi-step choice, more to come
 	var pending_fire: Dictionary = _special_choice.get("pending_fire", {})
 	_special_choice = {}
 	phase = resume_phase
 	if not pending_fire.is_empty():
 		_fire(pending_fire.trigger, pending_fire.cards, pending_fire.ctx)
 		if phase == Phase.SPECIAL_CHOICE:
-			return  # another card in the same batch also wants a choice
+			return # another card in the batch wants a choice
 	match then:
 		"attack_resolve": _resolve_after_throw_in()
 		"refill_continue": _advance_refill()
-		_: pass  # "none" (a deflect-sourced choice) - nothing left to resume
+		_: pass
 
 
 # ------------------------------------------------------------------ bout resolution
@@ -896,10 +740,7 @@ func _someone_may_still_attack() -> bool:
 
 
 func _resolve_bout(defender_took: bool) -> void:
-	# Forge's "until end of round" (spec 5, Sleight) - a bout resolving is the
-	# round boundary. Reverted before anything else below reads these cards,
-	# so a bout that resolves because of the forged rank/suit itself still
-	# sees the change (it mattered when it was played), but nothing after does.
+	# Forge/Propaganda revert here, before anything below reads the cards.
 	for entry in _forge_overrides:
 		entry.card.rank = entry.rank
 		entry.card.suit = entry.suit
@@ -925,12 +766,11 @@ func _resolve_bout(defender_took: bool) -> void:
 		_fire(Trigger.ON_PICKUP, taken, {seat = defender, cards = taken})
 	else:
 		for card in taken:
-			clear_status(card)  # a discarded card is done being frozen/irradiated
+			clear_status(card) # discarded cards lose their status
 		_fire(Trigger.ON_DEFENSE_SUCCESS, taken,
 			{defender = defender, attacks = bout_attacks, defenses = bout_defenses, pairs = bout_pairs})
 
-	# Frostbite / Fallout wear off: a frozen or irradiated card recovers once
-	# its rounds run out (two bout boundaries from when it was hit).
+	# Frozen / irradiated cards count down and recover.
 	for hand in hands:
 		for card in hand:
 			if card.status != &"":
@@ -943,15 +783,10 @@ func _resolve_bout(defender_took: bool) -> void:
 	_throw_in_locked = {} # Iron Curtain lasts this bout only
 	joker_shut = false
 
-	# Spec 4.2/4.3: offered before refill, while "holding the most cards" is
-	# most meaningful (refill normalizes everyone back toward target) - and
-	# only once per full lap of the attacker rotation (_maybe_...'s own doc).
+	# Draft before refill, while hand sizes still differ.
 	_maybe_generate_draft_offers(_pending_attacker)
 
-	# Refill order: the bout that's about to start's attacker first, its
-	# defender last (spec 2) - not the bout that just ended's. is_out won't
-	# change again until _finish_new_bout()'s _update_out(), so it's safe to
-	# compute the upcoming defender here for ordering purposes.
+	# Refill order: next attacker first, its defender last.
 	var new_defender := _next_active(_pending_attacker)
 	_refill_pending = []
 	var seat := _pending_attacker
@@ -963,9 +798,7 @@ func _resolve_bout(defender_took: bool) -> void:
 	if not is_out[new_defender]:
 		_refill_pending.append(new_defender)
 
-	# Greedy/Last (spec 5, Economy): one-shot reorderings for this round only.
-	# Both consumed here regardless of whether they actually apply (the seat
-	# might already be out, or not in this round's order at all).
+	# Greedy/Last: one-shot, consumed whether or not they apply.
 	if _refill_priority_seat != -1 and _refill_pending.has(_refill_priority_seat):
 		_refill_pending.erase(_refill_priority_seat)
 		_refill_pending.push_front(_refill_priority_seat)
@@ -974,37 +807,24 @@ func _resolve_bout(defender_took: bool) -> void:
 		_refill_pending.push_back(_refill_last_seat)
 	_refill_priority_seat = -1
 	_refill_last_seat = -1
-	last_refill_order = _refill_pending.duplicate() # for the view only - see its own doc comment
+	last_refill_order = _refill_pending.duplicate() # for the view
 
 	_advance_refill()
 
 
-## Steps through _refill_pending one seat at a time. A seat with an empty
-## reserve draws its whole quota from the talon in one go, same as vanilla. A
-## seat with drafted cards waiting draws the oldest of them first (one per
-## round), then the rest from the talon - no prompt.
-## Spec 4.5 revised (user-requested): the desktop spec has refills stop
-## outright once the talon's dry, reserve included. Here, a seat's own reserve
-## instead becomes their personal backup talon at that point - mandatory
-## (no choice left to offer, there's nothing to choose between anymore) and
-## capped at the normal per-round target same as ever, but it has to run out
-## too before that seat can be marked out (_update_out()).
+## Refill seat by seat: the oldest reserve card first (one per round), then the talon.
+## Once the talon's dry, the reserve is that seat's backup talon.
 func _advance_refill() -> void:
 	while not _refill_pending.is_empty():
 		var seat: int = _refill_pending[0]
-		# Computed once per seat, not per draw: _refill_target() consumes a
-		# one-shot override (Barbed) the first time it's called, so calling it
-		# again mid-loop would silently fall back to a different target partway
-		# through this seat's own draw.
+		# once per seat: _refill_target() consumes one-shot overrides
 		var target := _refill_target(seat)
 		var drawn: Array[CardData] = []
 
-		# Black Market: before drawing, pick this refill's cards out of the
-		# discard's last 5 (one at a time); whatever's still short comes from
-		# the talon as usual once the choice resumes this loop.
+		# Black Market: pick from the discard's last 5 first, the talon covers the rest.
 		if _refill_from_discard.has(seat) and hands[seat].size() < target and not discard.is_empty():
 			_refill_from_discard.erase(seat)
-			_refill_target_override[seat] = target # re-read (and consumed again) on resume
+			_refill_target_override[seat] = target # re-read on resume
 			var n := mini(5, discard.size())
 			_request_special_choice(seat, "black_market", {
 				pool = discard.slice(discard.size() - n), picks = mini(target - hands[seat].size(), n),
@@ -1016,31 +836,21 @@ func _advance_refill() -> void:
 			var reserve_left := not reserves[seat].is_empty()
 			var card: CardData
 			if reserve_left and (not talon_left or not _reserve_drawn_this_round.has(seat)):
-				# Drafted cards queue up (oldest first): each refill draws one of
-				# them first, automatically - no prompt (user-requested, replacing
-				# spec 4.1's talon-or-reserve choice). Once the talon's dry the
-				# reserve is this seat's backup talon (spec 4.5 as revised): it
-				# drains fully before they can go out (see _update_out()).
+				# oldest drafted card first. Backup talon once the talon's dry.
 				card = reserves[seat].pop_front()
 				_reserve_drawn_this_round[seat] = true
 			elif talon_left:
 				card = deck.pop_back()
 			else:
-				break  # nothing left anywhere for this seat, regardless of target
+				break # nothing left to draw
 			hands[seat].append(card)
 			drawn.append(card)
 
-		# Fired after drawing, with what was actually drawn, so an on-draw
-		# special (Forge/Tithe) sees itself as freshly arrived - firing before
-		# the draw (the old behaviour) meant it could never see its own card.
+		# fired after drawing, so on-draw specials see themselves
 		if not drawn.is_empty():
 			_fire(Trigger.ON_REFILL, drawn, {seat = seat, drawn = drawn})
 
-		# Forge (spec 5, Sleight) can pause here for a target/source choice -
-		# resumes via _apply_special_choice(then="refill_continue"), which
-		# re-enters this same loop (nothing above was left half-done: `seat`
-		# is still _refill_pending[0], and hands[seat].size() already reflects
-		# every card actually drawn so far).
+		# Forge or Black Market may pause here. Resuming re-enters this loop.
 		if phase == Phase.SPECIAL_CHOICE:
 			return
 
@@ -1055,12 +865,12 @@ func _finish_new_bout() -> void:
 		phase = Phase.GAME_OVER
 		loser = _last_active()
 		if loser >= 0 and not finish_order.has(loser):
-			finish_order.append(loser)  # the durak, last
+			finish_order.append(loser) # the durak, last
 		state_changed.emit()
 		game_over.emit(loser)
 		return
 
-	_refill_target_override.clear()  # one-shot targets (Barbed/Ration Card) never outlive their round
+	_refill_target_override.clear() # one-shot targets last one round
 	_reserve_drawn_this_round.clear()
 	_refill_from_discard.clear()
 
@@ -1069,7 +879,7 @@ func _finish_new_bout() -> void:
 		next_attacker = _next_active(next_attacker)
 	attacker = _skip_stuck_leader(next_attacker)
 	defender = _next_active(attacker)
-	# Denunciation: the named player defends this bout, if they still can
+	# Denunciation: the named player defends, if they can
 	if _denounced_seat >= 0 and not is_out[_denounced_seat] and _denounced_seat != attacker:
 		defender = _denounced_seat
 	_denounced_seat = -1
@@ -1078,8 +888,7 @@ func _finish_new_bout() -> void:
 	state_changed.emit()
 
 
-## A seat whose whole hand can't lead (only the Joker, which is defence-only)
-## hands the lead to the next seat - otherwise nobody could ever move.
+## A hand that can't lead (only the Joker) passes the lead on.
 func _skip_stuck_leader(seat: int) -> int:
 	for _i in num_players:
 		if hands[seat].is_empty() or hands[seat].any(func(c): return _can_play_attack(c, true)):
@@ -1088,29 +897,24 @@ func _skip_stuck_leader(seat: int) -> int:
 	return seat
 
 
-## Muzzle (a curse): no throw-ins while it's in your hand. Leading is still
-## fine, and leading with it (or defending with it) is how you get rid of it.
+## Muzzle: no throw-ins while it's in your hand. Leading or defending with it gets rid of it.
 func is_muzzled(seat: int) -> bool:
 	return hands[seat].any(func(c): return c.special == &"muzzle")
 
 
-## Spilt Samogon: any stuck card whose wait is over joins the bout that just
-## opened as an extra unbeaten attack - only while there's room under the
-## attack cap ("if it's legal"); otherwise it keeps waiting for a later bout.
-## Thrown "by" the lead attacker (who it would rebound to). The spill only
-## sticks once: it comes back as a plain card, so beating it again discards it.
+## Spilt Samogon: a stuck card whose wait is over joins the new bout if there's
+## room under the cap. It comes back plain, so it only sticks once.
 func _resurface_stuck(lead_seat: int) -> void:
 	for entry in stuck.duplicate():
 		if entry.bouts > 0 or table.size() >= _current_attack_cap():
 			continue
 		stuck.erase(entry)
-		entry.card.special = &""  # spent - an ordinary card from here on
+		entry.card.special = &"" # spent, a plain card from now on
 		table.append({attack = entry.card, defense = null, thrower = lead_seat, rebounded = false})
-		effect_log.append("Spilt Samogon comes unstuck - P%d has another card to beat" % defender)
+		effect_log.append("Spilt Samogon comes unstuck. P%d has another card to beat" % defender)
 
 
-## Takes a card out of the game for good (Flame Hazard, Purge): wherever it
-## is - hand, discard, table pile - it moves to `burned`.
+## Move a card out of the game for good, wherever it is.
 func burn(card: CardData) -> void:
 	for hand in hands:
 		hand.erase(card)
@@ -1134,17 +938,11 @@ func _update_out() -> void:
 	if not deck.is_empty():
 		return
 	for seat in num_players:
-		# User-requested revision to spec 4.5: a seat's own reserve is now a
-		# personal backup talon once the shared one dries up (_advance_refill()
-		# drains it mandatorily), so it has to be empty too before they can be
-		# marked out - an unspent reserve can no longer let you finish early.
+		# the reserve has to be empty too before you're out
 		if not is_out[seat] and hands[seat].is_empty() and reserves[seat].is_empty():
 			is_out[seat] = true
 			finish_order.append(seat)
-			# An eliminated seat can never claim a pending draft offer again
-			# (is_out short-circuits its own get_legal_actions() to empty) -
-			# drop it so it can't linger as a phantom "still pending" that
-			# would otherwise block the draft pause from ever clearing.
+			# an out seat's offer would block the draft forever
 			draft_offers[seat] = []
 
 
@@ -1156,14 +954,9 @@ func _last_active() -> int:
 
 
 # ------------------------------------------------------------ special-card hooks
-# All no-ops while `effects` is null (vanilla). Wired now so the call sites exist
-# and are proven to fire at the right moments; SpecialEffects fills in behaviour.
+# All no-ops while `effects` is null.
 
-## Fires `trigger` for exactly the specials in `cards` - the ones actually
-## relevant to this event (the card just played, the pile just picked up, the
-## cards just discarded, the cards just drawn). Deliberately NOT a blanket scan
-## of every special anywhere in play: a Sift sitting quietly in someone's hand
-## must not refire every time an unrelated pickup happens elsewhere.
+## Fire `trigger` for just the specials in `cards`, never a scan of every special in play.
 func _fire(trigger: int, cards: Array[CardData], ctx: Dictionary) -> void:
 	if effects == null:
 		return
@@ -1173,24 +966,15 @@ func _fire(trigger: int, cards: Array[CardData], ctx: Dictionary) -> void:
 			continue
 		effects.handle(card.special, card, trigger, self, ctx)
 		if phase == Phase.SPECIAL_CHOICE:
-			# This card's effect (Palm/Singleout/Stack/Forge) paused the whole
-			# table for a choice - any remaining cards in `cards` (two Forge
-			# cards drawn in the same refill, say) haven't had their turn yet.
-			# Stash them on the pending choice itself so _apply_special_choice()
-			# can replay them once this one resolves, instead of either losing
-			# them silently or - the bug this replaced - calling handle() on
-			# them anyway while already paused, which stomped the pending
-			# choice with a second one whose resume_phase was SPECIAL_CHOICE
-			# itself (a stale phase with no matching state, i.e. a deadlock).
+			# This card paused for a choice. Stash the rest of the batch on it to replay
+			# afterwards. Handling them now would clobber the pending choice.
 			if i + 1 < cards.size():
 				_special_choice.pending_fire = {
 					trigger = trigger, cards = cards.slice(i + 1), ctx = ctx}
 			return
 
 
-## How many cards `seat` refills to this round. Default HAND_SIZE; Light lowers
-## it, Millstone raises it (spec 5). A one-shot override (Barbed) wins over
-## either and is consumed here.
+## Refill target. Light lowers it, Millstone raises it, a one-shot override wins.
 func _refill_target(seat: int) -> int:
 	if _refill_target_override.has(seat):
 		var target: int = _refill_target_override[seat]
@@ -1201,9 +985,7 @@ func _refill_target(seat: int) -> int:
 	return effects.refill_target(seat, self, HAND_SIZE)
 
 
-## Cap on cards the attacking side may lay down against `defender` this bout.
-## Default: the defender's whole hand, no ceiling (spec 3.6). Bulwark lowers it,
-## Overwhelm raises it.
+## Attack cap: the defender's hand. Bulwark lowers it, Overwhelm raises it.
 func _attack_cap(defender_seat: int) -> int:
 	var base := hands[defender_seat].size()
 	if effects == null:
@@ -1211,19 +993,16 @@ func _attack_cap(defender_seat: int) -> int:
 	return effects.attack_cap(defender_seat, self, base)
 
 
-## Whether `card` may be played as an attack/throw-in right now. `is_lead` is
-## true only when it would open a fresh bout (table empty). Default true;
-## Deadweight (spec 5, Payload) restricts it to lead-only.
+## Can `card` attack now? `is_lead` = opening a bout. Deadweight is lead-only.
 func _can_play_attack(card: CardData, is_lead: bool) -> bool:
 	if card.status == &"frozen" and not is_lead:
-		return false  # frozen: no throw-ins (leading is still fine - nobody gets stuck)
+		return false # frozen: can lead, can't be thrown in
 	if effects == null:
 		return true
 	return effects.can_play_attack(card, is_lead, self)
 
 
-## Whether `card` may be played to beat an attack right now. Default true;
-## Deadweight (spec 5, Payload) forbids it outright.
+## Can `card` defend now? Deadweight never can.
 func _can_play_defense(card: CardData) -> bool:
 	if card.status == &"frozen" or card.status == &"irradiated":
 		return false

@@ -1,5 +1,5 @@
 extends Node
-## Test double for the GodotSteam singleton: just the lobby part of Steam, talking to fake_steam_server.gd over localhost instead of Steam's servers.
+## Fake GodotSteam singleton: just the lobby part, talking to fake_steam_server.gd on localhost.
 
 signal lobby_created(result: int, lobby_id: int)
 signal lobby_joined(lobby_id: int, permissions: int, locked: bool, response: int)
@@ -18,8 +18,8 @@ var _id := 0
 var _name := ""
 var _tcp := StreamPeerTCP.new()
 var _buf := ""
-var _lobbies := {} # id -> {owner, members: [], data: {}, mdata: {member: {}}, max}
-var _queue: Array = [] # requests made before the socket finished connecting
+var _lobbies := {}
+var _queue: Array = [] # requests sent before the socket connected
 
 
 func _init(index: int) -> void:
@@ -29,7 +29,7 @@ func _init(index: int) -> void:
 
 
 func steamInitEx(_app: int, _embed: bool) -> Dictionary:
-	for _i in 200: # up to ~2s for the local server
+	for _i in 200: # wait up to ~2s for the server
 		_tcp.poll()
 		if _tcp.get_status() == StreamPeerTCP.STATUS_CONNECTED:
 			_send({op = "hello", id = str(_id), name = _name})
@@ -46,7 +46,7 @@ func run_callbacks() -> void: _poll()
 
 # ---- lobbies
 func createLobby(_type: int, max_members: int) -> void: _send({op = "create", max = max_members})
-## (every ID on the wire is text: JSON numbers can't hold a Steam ID exactly)
+## IDs travel as text, JSON can't hold them exactly
 func joinLobby(lobby_id: int) -> void: _send({op = "join", lobby = str(lobby_id)})
 func leaveLobby(lobby_id: int) -> void:
 	_send({op = "leave", lobby = str(lobby_id)})
@@ -75,7 +75,7 @@ func getLobbyData(lobby_id: int, key: String) -> String:
 func setLobbyData(lobby_id: int, key: String, value: String) -> bool:
 	if getLobbyOwner(lobby_id) != _id:
 		return false
-	_lobbies[lobby_id].data[key] = value # visible to us at once, like Steam
+	_lobbies[lobby_id].data[key] = value
 	_send({op = "data", lobby = str(lobby_id), k = key, v = value})
 	return true
 
@@ -92,7 +92,7 @@ func sendLobbyChatMsg(lobby_id: int, text: String) -> bool:
 	return true
 
 
-# ---- everything else Steam does: harmless no-ops
+# ---- everything else: no-ops
 func initRelayNetworkAccess() -> void: pass
 func requestUserStats(_id_: int) -> void: pass
 func activateGameOverlayInviteDialog(_lobby: int) -> void: pass
@@ -137,7 +137,7 @@ func _poll() -> void:
 
 func _on_event(ev: Dictionary) -> void:
 	var lobby := int(str(ev.get("lobby", "0")))
-	if ev.has("state"): # every event carries the lobby's latest state first
+	if ev.has("state"):
 		var st: Dictionary = ev.state
 		if st.is_empty():
 			_lobbies.erase(lobby)

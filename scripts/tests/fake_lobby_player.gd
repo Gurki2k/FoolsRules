@@ -1,5 +1,5 @@
 extends SceneTree
-## One player in a fake-Steam lobby test (see fake_steam.gd).
+## One player in a fake-Steam lobby test.
 
 var _args := {}
 
@@ -54,11 +54,11 @@ func _initialize() -> void:
 		print("[player] gave up waiting for players: %s" % [lobby.members])
 		quit(1)
 		return
-	# join / rejoin: by invite code, like a friend would
+	# join by invite code, like a friend would
 	while not FileAccess.file_exists(code_file) or FileAccess.get_file_as_string(code_file) == "":
 		await create_timer(0.1).timeout
 	var code := FileAccess.get_file_as_string(code_file)
-	for i in int(_args.get("churn", "0")): # can't make up their mind
+	for i in int(_args.get("churn", "0")):
 		lobby.join_by_code(code)
 		while not lobby.in_lobby:
 			await process_frame
@@ -73,7 +73,7 @@ func _initialize() -> void:
 	print("[player] joined with code %s" % code)
 	if role == "join":
 		lobby.set_my_seat(seat)
-		# like a person: if someone else already has that seat, take a free one
+		# if the seat's taken, take a free one
 		await create_timer(randf_range(0.2, 0.6)).timeout
 		var taken: Dictionary = lobby.seats_taken()
 		if taken.has(seat) and taken[seat] != root.get_node("SteamManager").steam_id:
@@ -83,7 +83,7 @@ func _initialize() -> void:
 					lobby.set_my_seat(s)
 					break
 		lobby.set_my_ready(true)
-	# from here the lobby's game_starting takes us into the match
+	# game_starting takes us into the match from here
 	var t1 := Time.get_ticks_msec()
 	while lobby.in_lobby and Time.get_ticks_msec() - t1 < 60000:
 		await create_timer(0.5).timeout
@@ -92,7 +92,7 @@ func _initialize() -> void:
 		quit()
 
 
-## Lobby stress: report once our board exists (dealt or replayed), then go.
+## Lobby stress: report once our board exists.
 func _report_when_dealt(launched: int) -> void:
 	var t0 := Time.get_ticks_msec()
 	while Time.get_ticks_msec() - t0 < 30000:
@@ -100,7 +100,7 @@ func _report_when_dealt(launched: int) -> void:
 		var g = current_scene
 		if g != null and g.get("game") != null and not g._busy:
 			var ns = root.get_node("NetSession")
-			if g._is_authority(): # the verdict: did it start with everyone who was meant to play?
+			if g._is_authority(): # did it start with everyone?
 				var bots: Array = []
 				for seat in ns.num_players:
 					if ns.seat_is_bot[seat]:

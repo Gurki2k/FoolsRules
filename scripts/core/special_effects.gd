@@ -1,16 +1,14 @@
 class_name SpecialEffects
 extends RefCounted
-## The one place special-card behaviour lives (spec 9: "data, not code" for the catalogue; this is the code the data points at).
+## All special card behaviour lives here. special_cards.gd is the data.
 
-## Set true to trace every fired trigger to the console while wiring effects up.
+## Trace every fired trigger to the console.
 const TRACE := false
 
-## Specials whose ON_THROW_IN actually does something - what Samizdat can copy
-## and Solidarity re-triggers (each excludes itself and the other, so neither
-## can loop back into the other).
+## Throw-in effects that do something: what Samizdat copies and Solidarity re-fires.
 const THROW_IN_EFFECTS: Array[StringName] = [
 	&"greedy_last", &"holdout", &"singleout_ricochet", &"palm", &"stack", &"mirror",
-	&"black_market", &"ration_card", &"denunciation", &"propaganda", &"iron_curtain", &"frostbite",
+	&"black_market", &"ration_card", &"denunciation", &"propaganda", &"frostbite",
 ]
 const CURSES: Array[StringName] = [&"deadweight", &"millstone", &"muzzle"]
 
@@ -19,7 +17,7 @@ func handle(id: StringName, card: CardData, trigger: int, game, ctx: Dictionary)
 	if TRACE:
 		print("[fx] %s <- trigger %d" % [id, trigger])
 	if trigger == DurakGame.Trigger.ON_THROW_IN and id in THROW_IN_EFFECTS:
-		game._last_throw_in_special = id  # for Samizdat
+		game._last_throw_in_special = id # for Samizdat
 	match id:
 		&"sift":
 			if trigger == DurakGame.Trigger.ON_PICKUP:
@@ -69,7 +67,7 @@ func handle(id: StringName, card: CardData, trigger: int, game, ctx: Dictionary)
 				game.discard.erase(card)
 				game.clear_status(card)
 				game.stuck.append({card = card, bouts = 2})
-				game.effect_log.append("Spilt Samogon sticks to the table - it'll be back in two attacks")
+				game.effect_log.append("Spilt Samogon sticks to the table. It'll be back in two attacks")
 		&"requisition":
 			if trigger == DurakGame.Trigger.ON_DEFENSE_SUCCESS:
 				_requisition(game, card, ctx)
@@ -93,10 +91,10 @@ func handle(id: StringName, card: CardData, trigger: int, game, ctx: Dictionary)
 			if trigger == DurakGame.Trigger.ON_THROW_IN:
 				_propaganda(game, card)
 		&"iron_curtain":
-			if trigger == DurakGame.Trigger.ON_THROW_IN:
+			if trigger == DurakGame.Trigger.ON_DEFENSE_PLAYED:
 				for seat in game.num_players:
 					if seat != game.attacker and seat != game.defender:
-						game._throw_in_locked[seat] = true  # same lock Muzzle uses, this bout only
+						game._throw_in_locked[seat] = true # this bout only
 				game.effect_log.append("Iron Curtain: only P%d may throw in until this attack ends" % game.attacker)
 		&"flame_hazard":
 			if trigger == DurakGame.Trigger.ON_DEFENSE_SUCCESS:
@@ -111,14 +109,11 @@ func handle(id: StringName, card: CardData, trigger: int, game, ctx: Dictionary)
 			if trigger == DurakGame.Trigger.ON_REFILL:
 				_purge(game, ctx.seat)
 		_:
-			pass  # compel_sidestep, riveted_rebound, blackout, joker: query hooks / engine rules only, no event
+			pass # query hooks or engine rules only, no event
 
 
 func refill_target(seat: int, game, base: int) -> int:
-	# Light and Millstone are both while_held: check whoever's refilling for
-	# either sitting anywhere in their hand right now. If a seat somehow has
-	# both, Millstone (a curse someone else dumped on them) wins over Light
-	# (a boon they picked themselves) - a judgment call, not a spec ruling.
+	# Light and Millstone are while_held. If both are held, Millstone wins.
 	var target := base
 	for c in game.hands[seat]:
 		if c.special == &"light":
@@ -130,23 +125,18 @@ func refill_target(seat: int, game, base: int) -> int:
 
 
 func attack_cap(_defender: int, game, base: int) -> int:
-	# Overwhelm / Bulwark (spec 5, Table-shape) - the first card implemented,
-	# chosen to prove the dual-mode pattern (spec 3.8) end to end: one id, two
-	# roles, told apart by which side of the table pairing it's sitting on.
-	# Called both at bout start (table is already cleared then, so this is a
-	# no-op) and live on every _can_add_attack() check thereafter, so playing
-	# either half takes effect the instant the card lands.
+	# Overwhelm / Bulwark, checked live on every _can_add_attack().
 	var result := base
 	for pair in game.table:
 		if pair.attack.special == &"overwhelm_bulwark":
-			result += 2  # Overwhelm: this attack may exceed the base cap by 2
+			result += 2
 	for pair in game.table:
 		if pair.defense != null and pair.defense.special == &"overwhelm_bulwark":
-			result = mini(result, 4)  # Bulwark: caps at 4, wins any tie with Overwhelm
+			result = mini(result, 4) # Bulwark wins a tie with Overwhelm
 	return result
 
 
-## Deadweight (spec 5, Payload) - lead only. The Joker - defence only.
+## Deadweight leads only. The Joker defends only.
 func can_play_attack(card: CardData, is_lead: bool, _game) -> bool:
 	if card.special == &"deadweight":
 		return is_lead
@@ -155,8 +145,7 @@ func can_play_attack(card: CardData, is_lead: bool, _game) -> bool:
 	return true
 
 
-## Deadweight (spec 5, Payload). The Joker (spec 5): you can't go out on it -
-## not playable as your last card once there's nothing left to draw.
+## Deadweight can't defend. The Joker can't be your last card once the talon's dry.
 func can_play_defense(card: CardData, game) -> bool:
 	if card.special == &"deadweight":
 		return false
@@ -168,7 +157,6 @@ func can_play_defense(card: CardData, game) -> bool:
 	return true
 
 
-## Blackout (Hazard): while one is attacking on the table, any rank may be thrown in.
 func any_rank_throw_in(game) -> bool:
 	for pair in game.table:
 		if pair.attack.special == &"blackout":
@@ -176,10 +164,8 @@ func any_rank_throw_in(game) -> bool:
 	return false
 
 
-## Compel (spec 5, Table-shape): may the defender concede right now? False
-## only while a Compel attack sits unbeaten on the table AND a complete
-## defense is still legally possible - a Compel attack the defender genuinely
-## can't fully answer doesn't trap them (matches the catalogue's own wording).
+## Compel: the defender can't take while a Compel attack is unbeaten and a full
+## defence is still possible.
 func can_take(game) -> bool:
 	var has_compel := false
 	for pair in game.table:
@@ -191,28 +177,20 @@ func can_take(game) -> bool:
 	return not game._can_full_defense(game.defender)
 
 
-## Sidestep (spec 5, Table-shape defense half): this specific card may deflect
-## without matching the lead rank.
+## Sidestep: this card may deflect without matching rank.
 func can_deflect_any_rank(card: CardData, _game) -> bool:
 	return card.special == &"compel_sidestep"
 
 
-## Ricochet (spec 5, Deflect defense half): this specific card, played as a
-## deflect, lands one seat further than usual.
+## Ricochet: this card's deflect lands one seat further.
 func deflect_skips_one(card: CardData, _game) -> bool:
 	return card.special == &"singleout_ricochet"
 
 
 # --- Economy --------------------------------------------------------------
-# Barbed/Cull, Greedy/Last, Sift. (Light is refill_target()-only, above.)
 
-## One-shot per physical copy: being picked up puts the card into the taker's
-## hand (not the discard), so without this it could be thrown back in and
-## picked up again indefinitely - each repeat pulling 3 more discard cards
-## into the talon and fighting spec 3.5's fixed clock every time. Firing once
-## and going ordinary (special cleared) caps a single copy's total economy
-## impact, matching the catalogue's "when picked up" as a one-time event, not
-## a standing "every time" curse like Muzzle's.
+## Fires once per copy, then the card goes plain. Otherwise it could be thrown
+## in and picked up again forever.
 func _sift(game, card: CardData) -> void:
 	var moved := mini(3, game.discard.size())
 	for _i in moved:
@@ -224,12 +202,9 @@ func _sift(game, card: CardData) -> void:
 			"Sift shuffles %d card%s from the discard back into the talon" % [
 				moved, "" if moved == 1 else "s"])
 	else:
-		# Always log, even the no-op: the discard pile is genuinely empty this
-		# early in a hand (nothing has ever been successfully defended yet), and
-		# a silent no-op reads as "the card didn't work" rather than "nothing to
-		# shuffle yet" - what actually happened.
+		# log the no-op too, so it doesn't look broken
 		game.effect_log.append("Sift finds nothing in the discard to shuffle")
-	card.special = &""  # spent - an ordinary card from here on, however this pickup went
+	card.special = &"" # spent, a plain card from now on
 
 
 func _barbed(game, defender: int) -> void:
@@ -262,8 +237,7 @@ func _last(game) -> void:
 
 
 # --- Payload ---------------------------------------------------------------
-# (Deadweight is can_play_attack()/can_play_defense()-only, above; Millstone
-# is refill_target()-only; Muzzle is DurakGame.is_muzzled().)
+# Deadweight: can_play_*(). Millstone: refill_target(). Muzzle: DurakGame.is_muzzled().
 
 
 func _card_price(card: CardData, trump: int) -> int:
@@ -271,8 +245,6 @@ func _card_price(card: CardData, trump: int) -> int:
 
 
 # --- Sleight ----------------------------------------------------------------
-# Holdout, Tithe. (Stack/Palm/Forge/Mirror need a choice the action shape
-# doesn't carry yet - see durak_game.gd's class doc comment.)
 
 func _holdout(game, seat: int) -> void:
 	if game.discard.is_empty():
@@ -284,11 +256,7 @@ func _holdout(game, seat: int) -> void:
 	game.effect_log.append("Holdout takes a card from the discard into P%d's hand" % seat)
 
 
-## Opposite of Cull's "worst card" (spec 5): every active seat with a hand
-## gives up its single highest-value card (rank, trump-boosted same as
-## _card_price elsewhere). Includes the seat that just drew Tithe - "every
-## player" has no exception, so a trump-suited Tithe can tithe itself the
-## instant it lands if it's genuinely that seat's priciest card right now.
+## Every player discards their priciest card, Tithe included.
 func _tithe(game) -> void:
 	var trump: int = game.trump_suit
 	var count := 0
@@ -309,14 +277,10 @@ func _tithe(game) -> void:
 		game.effect_log.append("Tithe finds no hands to collect from")
 
 
-# --- Mid-effect player choices (Palm/Singleout/Stack/Forge) ----------------
-# DurakGame only hosts the pause/resume plumbing (_request_special_choice()/
-# _apply_special_choice()); what a pending choice actually offers and does is
-# entirely this file's call, via the two functions below.
+# --- Mid-effect player choices ---------------------------------------------
+# DurakGame pauses and resumes. What a choice offers and does is decided here.
 
-## Legal "special_choice" actions for whoever `game._special_choice` names as
-## the deciding seat - called from DurakGame.get_legal_actions() every time,
-## same as any other legal-action query.
+## Legal "special_choice" actions for the deciding seat.
 func special_choice_actions(choice: Dictionary, game, seat: int) -> Array[Dictionary]:
 	var actions: Array[Dictionary] = []
 	match choice.kind:
@@ -326,8 +290,7 @@ func special_choice_actions(choice: Dictionary, game, seat: int) -> Array[Dictio
 					continue
 				if choice.kind == "palm" and game.hands[other].is_empty():
 					continue
-				# Singleout may never hand defense to the primary attacker -
-				# the engine assumes defender != attacker everywhere else.
+				# never make the attacker defend
 				if choice.kind == "singleout" and other == game.attacker:
 					continue
 				actions.append({type = "special_choice", player = seat, target = other})
@@ -341,16 +304,13 @@ func special_choice_actions(choice: Dictionary, game, seat: int) -> Array[Dictio
 			for card in game.hands[seat]:
 				if card == choice.target:
 					continue
-				actions.append({type = "special_choice", player = seat, card = card, target = 0})  # rank
+				actions.append({type = "special_choice", player = seat, card = card, target = 0}) # rank
 				if card.suit != game.trump_suit:
-					actions.append({type = "special_choice", player = seat, card = card, target = 1})  # suit
+					actions.append({type = "special_choice", player = seat, card = card, target = 1}) # suit
 	return actions
 
 
-## Applies one submitted "special_choice" action. Returns true once the whole
-## choice is resolved (DurakGame then resumes whatever was paused); false to
-## stay paused for another step of the same multi-step choice, having mutated
-## `choice` in place to carry state into that next step.
+## Apply one choice step. true = resolved, false = more steps (state kept in `choice`).
 func apply_special_choice(choice: Dictionary, game, seat: int, action: Dictionary) -> bool:
 	match choice.kind:
 		"palm":
@@ -390,10 +350,8 @@ func apply_special_choice(choice: Dictionary, game, seat: int, action: Dictionar
 	return true
 
 
-## Palm (spec 5, Sleight): trade one random card with a chosen opponent. Only
-## requested if some other seat actually has a card to trade - otherwise a
-## no-op log, never a choice with zero legal targets (that would deadlock the
-## table: SPECIAL_CHOICE blocks every other seat until this one answers).
+## Palm: swap a random card with a chosen opponent. No-op if nobody has cards,
+## since a choice with no targets would deadlock the table.
 func _request_palm(game, seat: int) -> void:
 	var has_target := false
 	for other in game.num_players:
@@ -420,11 +378,7 @@ func _finish_palm(game, seat: int, target: int) -> void:
 	game.effect_log.append("Palm trades a card between P%d and P%d" % [seat, target])
 
 
-## Singleout (spec 5, Deflect): the thrower picks who defends. Simplified to
-## the whole bout (see durak_game.gd's class doc comment) - always has at
-## least one valid target while the game is still running (the game ends the
-## instant only one seat is left active), so no empty-choice guard is needed
-## the way Palm's is.
+## Singleout: the thrower picks who defends. Always has a valid target.
 func _request_singleout(game, seat: int) -> void:
 	game._request_special_choice(seat, "singleout", {}, "attack_resolve")
 
@@ -435,11 +389,7 @@ func _finish_singleout(game, _seat: int, target: int) -> void:
 	game.effect_log.append("Singleout makes P%d the defender this bout" % target)
 
 
-## Stack (spec 5, Sleight): look at the talon's top 5 and rearrange them - a
-## sequence of single-card picks (build the new order one slot at a time,
-## same UX shape as the draft) rather than one big reorder action. Only
-## requested while the talon actually has cards - otherwise there is nothing
-## to look at and the choice would have zero legal actions.
+## Stack: reorder the talon's top 5, one pick at a time. Skipped on an empty talon.
 func _request_stack(game, seat: int) -> void:
 	if game.deck.is_empty():
 		game.effect_log.append("Stack finds an empty talon to look at")
@@ -452,16 +402,12 @@ func _request_stack(game, seat: int) -> void:
 func _finish_stack(game, seat: int, order: Array) -> void:
 	var n: int = order.size()
 	for i in n:
-		game.deck[game.deck.size() - n + i] = order[n - 1 - i]  # order[0] = drawn first = nearest the back
+		game.deck[game.deck.size() - n + i] = order[n - 1 - i] # order[0] = drawn first
 	game.effect_log.append("Stack rearranges the talon's top %d cards for P%d" % [n, seat])
 
 
-## Forge (spec 5, Sleight): copy another hand card's rank or suit onto a
-## chosen card, until the round ends (durak_game.gd's _resolve_bout() reverts
-## it). Two-step choice (target, then source+mode) - only requested with a
-## second card actually available to copy from; ON_REFILL guarantees the
-## drawing seat's hand is never empty, but it could be down to just the one
-## card just drawn.
+## Forge: a card copies another's rank or suit until the bout ends. Needs a second
+## card to copy from.
 func _request_forge(game, seat: int) -> void:
 	if game.hands[seat].size() < 2:
 		game.effect_log.append("Forge finds nothing else in P%d's hand to copy" % seat)
@@ -479,9 +425,7 @@ func _finish_forge(game, seat: int, target: CardData, source: CardData, mode: St
 	game.effect_log.append("Forge turns P%d's %s into %s" % [seat, was, str(target)])
 
 
-## Scramble (spec 5, Deflect attack half): when beaten and discarded, seating
-## order scrambles for the rest of the match. Excluded below 4 players per
-## the catalogue note - too small a table for "seating order" to mean much.
+## Scramble: shuffle the seating for the rest of the match, 4+ players only.
 func _scramble(game) -> void:
 	if game.num_players < 4:
 		game.effect_log.append("Scramble needs at least 4 players to shuffle seating")
@@ -490,15 +434,12 @@ func _scramble(game) -> void:
 	game.effect_log.append("Scramble shuffles the seating order for the rest of the match")
 
 
-## Turnabout (spec 5, Deflect defense half): table direction reverses,
-## permanently.
 func _turnabout(game) -> void:
 	game._turn_direction *= -1
 	game.effect_log.append("Turnabout reverses the direction of play")
 
 
-## Mirror (spec 5, Sleight): peeks write to private_log (seat-scoped, not the
-## shared effect_log toast) - the whole point is only the peeking seat sees it.
+## Mirror: peeks go to private_log so only the peeker sees them.
 func _mirror_attack(game, seat: int) -> void:
 	var defender_hand: Array = game.hands[game.defender]
 	if defender_hand.is_empty():
@@ -507,7 +448,7 @@ func _mirror_attack(game, seat: int) -> void:
 	game._shuffle(pool)
 	var peek: Array = pool.slice(0, mini(3, pool.size()))
 	var shown: Array = peek.map(func(c): return str(c))
-	# `picks` is what the UI shows (the dossier); `text` is the log line
+	# `picks` feed the dossier, `text` the log
 	game.private_log.append({seat = seat, target = game.defender,
 		picks = peek.map(func(c): return {card = c, owner = game.defender}),
 		text = "Mirror reveals %d of P%d's cards: %s" % [peek.size(), game.defender, ", ".join(shown)]})
@@ -530,8 +471,7 @@ func _mirror_defense(game, seat: int) -> void:
 
 # --- Cross-family + Hazards --------------------------------------------------
 
-## Requisition (Tricks): beating a special with it keeps that special - into the
-## defender's hand instead of the discard.
+## Requisition: beating a special with it keeps that special.
 func _requisition(game, card: CardData, ctx: Dictionary) -> void:
 	for pair in ctx.pairs:
 		if pair.defense == card and pair.attack.is_special() and pair.attack in game.discard:
@@ -541,8 +481,7 @@ func _requisition(game, card: CardData, ctx: Dictionary) -> void:
 				SpecialCards.DEFS[pair.attack.special].name, ctx.defender])
 
 
-## Samizdat (Tricks): re-runs the last special thrown in this game, as if the
-## Samizdat's own thrower had thrown it.
+## Samizdat: re-runs the last special thrown in, for its own thrower.
 func _samizdat(game, card: CardData, ctx: Dictionary) -> void:
 	var copy: StringName = game._last_throw_in_special
 	if copy == &"":
@@ -552,9 +491,8 @@ func _samizdat(game, card: CardData, ctx: Dictionary) -> void:
 	handle(copy, card, DurakGame.Trigger.ON_THROW_IN, game, ctx)
 
 
-## Solidarity (Tricks): every other special attacking on the table fires its
-## throw-in effect again, for the Solidarity's thrower. Goes through the
-## engine's own _fire(), so a choice (Palm, Stack...) pauses exactly as usual.
+## Solidarity: other specials on the table re-fire for its thrower, via _fire()
+## so choices pause as usual.
 func _solidarity(game, card: CardData, ctx: Dictionary) -> void:
 	var others: Array[CardData] = []
 	for pair in game.table:
@@ -578,12 +516,11 @@ func _ration_card(game, seat: int) -> void:
 func _finish_denounce(game, target: int) -> void:
 	game._denounced_seat = target
 	var cursed: bool = game.hands[target].any(func(c): return c.special in CURSES)
-	game.effect_log.append("Denunciation names P%d to defend next - %s" % [
-		target, "they hold a Curse" if cursed else "no Curses on them"])
+	game.effect_log.append("Denunciation names P%d to defend next. %s" % [
+		target, "They hold a Curse" if cursed else "No Curses on them"])
 
 
-## Propaganda (Attack Rules): becomes the trump suit until the round ends -
-## the same revert-at-bout-end bookkeeping Forge uses.
+## Propaganda: counts as trump until the bout ends, reverted like Forge.
 func _propaganda(game, card: CardData) -> void:
 	if card.suit == game.trump_suit:
 		game.effect_log.append("Propaganda is already a trump")
@@ -593,7 +530,7 @@ func _propaganda(game, card: CardData) -> void:
 	game.effect_log.append("Propaganda: this card counts as a trump until the round ends")
 
 
-## Flame Hazard: every pair it was part of burns, both cards - Curses included.
+## Flame Hazard: every pair it was in burns.
 func _flame_hazard(game, card: CardData, ctx: Dictionary) -> void:
 	for pair in ctx.pairs:
 		if pair.attack != card and pair.defense != card:
@@ -607,8 +544,7 @@ func _flame_hazard(game, card: CardData, ctx: Dictionary) -> void:
 			game.effect_log.append("Flame Hazard burns %s" % " and ".join(burnt))
 
 
-## Fallout: about a tenth of the pile picked up with it (1-2 cards, picked via
-## game._rng so every peer agrees) comes back irradiated for two rounds.
+## Fallout: 1-2 picked-up cards (via game._rng so peers agree) get irradiated.
 func _fallout(game, card: CardData, ctx: Dictionary) -> void:
 	var pool: Array = ctx.cards.filter(func(c): return c != card and c in game.hands[ctx.seat] and c.status == &"")
 	if pool.is_empty():
@@ -618,11 +554,10 @@ func _fallout(game, card: CardData, ctx: Dictionary) -> void:
 	var count := clampi(roundi(ctx.cards.size() * 0.1), 1, 2)
 	for c in pool.slice(0, count):
 		game.set_status(c, &"irradiated", 2)
-	game.effect_log.append("Fallout irradiates %d of P%d's cards for two rounds - they can't defend" % [
+	game.effect_log.append("Fallout irradiates %d of P%d's cards for two attacks. They can't defend" % [
 		mini(count, pool.size()), ctx.seat])
 
 
-## Frostbite: the defender's most valuable card freezes until the end of next round.
 func _frostbite(game) -> void:
 	var hand: Array = game.hands[game.defender]
 	var best: CardData = null
@@ -638,7 +573,6 @@ func _frostbite(game) -> void:
 	game.effect_log.append("Frostbite freezes P%d's best card" % game.defender)
 
 
-## Purge: drawing it burns every Curse in the hand and cures frozen/irradiated cards.
 func _purge(game, seat: int) -> void:
 	var burnt := 0
 	for c in game.hands[seat].duplicate():

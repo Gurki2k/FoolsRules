@@ -1,26 +1,20 @@
 extends Node
-## Autoload: window mode setting (Windowed / Borderless / Fullscreen), saved to
-## user://settings.cfg next to the music settings. The game always renders at
-## 1920x1080 and project stretch (canvas_items + keep) scales it to whatever
-## the window is, letterboxing off-16:9 shapes, so every mode/size just works.
+## Autoload: window mode setting. The game renders at 1920x1080 and stretches to fit.
 
 const SETTINGS_PATH := "user://settings.cfg"
 enum Mode { WINDOWED, BORDERLESS, FULLSCREEN }
 const MODE_NAMES := ["Windowed", "Borderless", "Fullscreen"]
 
 var mode: Mode = Mode.BORDERLESS
-## Full = CRT + dither on (the intended look); Light = both off, for weaker
-## phones / battery. Cards keep their own wear either way.
+## Full = CRT and dither on. Light = both off, for weaker phones.
 var effects_full := true
 
 
-## Running on a phone/tablet build (Android/iOS).
 static func mobile() -> bool:
 	return OS.has_feature("mobile")
 
 
-## Touch controls (long-press for info, no hover): on phones, or on desktop
-## with `-- --touch` to try them out with the mouse.
+## Touch controls (long-press, no hover): on phones, or with `-- --touch`.
 static func touch() -> bool:
 	return mobile() or "--touch" in OS.get_cmdline_user_args()
 
@@ -32,15 +26,14 @@ func _ready() -> void:
 	if cfg.load(SETTINGS_PATH) == OK:
 		mode = cfg.get_value("display", "mode", mode)
 		effects_full = cfg.get_value("display", "effects_full", effects_full)
-	_apply_effects.call_deferred() # CRT/Dither autoloads aren't in the tree yet
+	_apply_effects.call_deferred() # CRT/Dither autoloads aren't ready yet
 	if mobile():
 		return # the OS owns the window on a phone
 	_apply()
 	get_window().min_size = Vector2i(960, 540)
 
 
-## Android's back button/gesture acts like Esc everywhere (pause menu, close
-## the archive close-up, back out of a menu page) - see quit_on_go_back.
+## Android back acts like Esc.
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		var back := InputEventAction.new()
@@ -66,7 +59,7 @@ func _apply_effects() -> void:
 
 func _save(key: String, value: Variant) -> void:
 	var cfg := ConfigFile.new()
-	cfg.load(SETTINGS_PATH) # keep the other sections
+	cfg.load(SETTINGS_PATH) # keep other sections
 	cfg.set_value("display", key, value)
 	cfg.save(SETTINGS_PATH)
 
@@ -89,11 +82,11 @@ func _apply() -> void:
 	match mode:
 		Mode.FULLSCREEN:
 			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN)
-		Mode.BORDERLESS: # Godot's "fullscreen" is the borderless, alt-tab-friendly one
+		Mode.BORDERLESS: # Godot's "fullscreen" is the borderless one
 			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
 		Mode.WINDOWED:
 			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
-			# a 16:9 window that fits the screen with room for title bar / taskbar
+			# a 16:9 window that fits the screen
 			var screen := DisplayServer.screen_get_usable_rect()
 			var w := mini(1600, int(screen.size.x * 0.85))
 			var size := Vector2i(w, w * 9 / 16)

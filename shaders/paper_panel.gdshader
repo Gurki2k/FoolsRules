@@ -1,8 +1,5 @@
 shader_type canvas_item;
-// Aged-paper look for a panel's box (the card tooltips): the same cel grime
-// blotches and foxing spots as card_fx's paper, so a tooltip reads like a
-// scrap of the card rather than a UI box. Only affects the panel itself - its
-// Label children draw with their own (text_wear) material.
+// Aged paper for tooltip boxes, matching the card paper's grime.
 
 varying vec2 local_pos;
 

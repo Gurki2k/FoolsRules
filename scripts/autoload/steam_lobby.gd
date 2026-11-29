@@ -1,22 +1,20 @@
 extends Node
-## Autoload: Steam lobby lifecycle - host, browse, join, seats and ready-ups, start, back to the room.
+## Autoload: Steam lobby lifecycle. Host, browse, join, seats, ready-ups, start, back to the room.
 
-const MAX_PLAYERS := DurakGame.MAX_PLAYERS  # 24
+const MAX_PLAYERS := DurakGame.MAX_PLAYERS
 const DEFAULT_PLAYERS := 4
 
-# Steam ELobbyType 2 == public. Lobbies are always Public so an invite code
-# (below) can resolve for someone who isn't a Steam friend.
+# Lobbies are always public so invite codes work for non-friends.
 const _LOBBY_PUBLIC := 2
 
-# String keys used with Steam's setLobbyData/setLobbyMemberData. Lobby-data is
-# host-written and shared; member-data each player writes for themselves.
+# Lobby data is host-written and shared. Member data each player writes for themselves.
 const GAME_TAG := "game"
 const HOST_NAME := "host_name"
-const LOBBY_STATE := "state"     # "setup" or "starting"
-const SEATMAP := "seatmap"       # JSON { "<steam_id>": <seat> }, written on start
-const LISTED := "listed"         # "0" keeps a lobby out of the browser
-const PLAYERS := "players"       # seat count for this lobby's game (host-written)
-const SEAT := "seat"             # "-1" unset, else "0".. (num_players - 1)
+const LOBBY_STATE := "state" # "setup" or "starting"
+const SEATMAP := "seatmap" # JSON {"<steam_id>": seat}, written on start
+const LISTED := "listed" # "0" hides it from the browser
+const PLAYERS := "players"
+const SEAT := "seat" # "-1" = unset
 const READY := "ready"
 const PLAYER_NAME := "name"
 
@@ -25,23 +23,22 @@ signal lobby_exited()
 signal lobby_error(msg: String)
 signal members_updated()
 signal browse_updated()
-## seat_map: { steam_id:int -> seat:int }, names: { steam_id:int -> String }
 signal game_starting(seat_map: Dictionary, names: Dictionary, game_seed: int, player_count: int)
-## We lost the lobby itself mid-match (game.gd bails to the menu on it).
+## We lost the lobby mid-match.
 signal disconnected_unexpectedly(reason: String)
 
 var in_lobby := false
 var is_host := false
 var lobby_id: int = 0
-var members: Array[Dictionary] = []          # [{steam_id, name, seat, ready, is_host}]
-var browse_results: Array[Dictionary] = []   # [{lobby_id, host_name, count, max}]
+var members: Array[Dictionary] = []
+var browse_results: Array[Dictionary] = []
 
-var player_count := DEFAULT_PLAYERS  # this lobby's seat count (host sets it, clients read it)
+var player_count := DEFAULT_PLAYERS
 
 var _steam: Object = null
 var _starting := false
-var _done_seed := 0 # the match we just came back from - its stale "starting" data mustn't restart it
-var _started_seed := 0 # the match we've already gone into - lobby updates mustn't start it twice
+var _done_seed := 0 # the match we came back from, so its stale data can't restart it
+var _started_seed := 0 # the match we're in, so it can't start twice
 var _pending_listed := true
 var _pending_count := DEFAULT_PLAYERS
 
@@ -59,8 +56,7 @@ func _ready() -> void:
 	Net.host_changed.connect(_on_host_changed)
 	Net.message.connect(_on_net_message)
 
-	# Launched by accepting a Steam invite from outside the game:
-	# Steam appends "+connect_lobby <id>" to the command line.
+	# Launched from a Steam invite: "+connect_lobby <id>" on the command line.
 	var args := OS.get_cmdline_args()
 	var idx := args.find("+connect_lobby")
 	if idx != -1 and idx + 1 < args.size():
@@ -71,9 +67,7 @@ func _ready() -> void:
 
 # --- public API -----------------------------------------------------------
 
-## `listed` false = the lobby stays out of the in-game browser; it can then only
-## be joined via its invite code (get_invite_code) or a Steam overlay invite.
-## The lobby is Public either way so a code works for non-friends.
+## `listed` false = hidden from the browser, join by invite code or Steam invite only.
 func host(listed := true, seats := DEFAULT_PLAYERS) -> void:
 	if not _guard():
 		return
@@ -110,9 +104,9 @@ func refresh_browse() -> void:
 	if not _guard():
 		return
 	if _steam.has_method("addRequestLobbyListStringFilter"):
-		_steam.addRequestLobbyListStringFilter(GAME_TAG, "durak", 0)  # 0 == equal
+		_steam.addRequestLobbyListStringFilter(GAME_TAG, "durak", 0) # equal
 	if _steam.has_method("addRequestLobbyListDistanceFilter"):
-		_steam.addRequestLobbyListDistanceFilter(3)  # 3 == worldwide
+		_steam.addRequestLobbyListDistanceFilter(3) # worldwide
 	_steam.requestLobbyList()
 
 
@@ -131,8 +125,7 @@ func invite_friend() -> void:
 		_steam.activateGameOverlayInviteDialog(lobby_id)
 
 
-## Copy-paste code that resolves straight to this lobby, no friendship needed.
-## It is just the lobby's Steam ID in hex, grouped in fours for readability.
+## Invite code: the lobby's Steam ID in hex, in groups of four.
 func get_invite_code() -> String:
 	if not in_lobby or lobby_id == 0:
 		return ""
@@ -162,8 +155,7 @@ func join_by_code(code: String) -> void:
 	join(id)
 
 
-## Host only. Freeze the seat assignment, pick one shared DurakGame seed so
-## every peer deals identically, and tell every member to load the board.
+## Host only. Lock seats, pick a shared seed, tell everyone to load the board.
 func start_game() -> void:
 	if not is_host or not in_lobby:
 		return
@@ -174,13 +166,11 @@ func start_game() -> void:
 	var payload := {seed = randi_range(1, 2000000000), seats = seats_wire}
 	_steam.setLobbyData(lobby_id, SEATMAP, JSON.stringify(payload))
 	_steam.setLobbyData(lobby_id, LOBBY_STATE, "starting")
-	# stays joinable: a player who drops can rejoin (the browser already hides
-	# started lobbies, and anyone not in the seat map is turned away)
-	_maybe_start()  # host may not get its own lobby_data_update
+	# stays joinable so dropped players can rejoin
+	_maybe_start() # host may not get its own lobby_data_update
 
 
-## After a match: everyone's back in the room. The host reopens the lobby for
-## another round (same people, seats kept, ready-ups cleared).
+## After a match: back to the room, same seats, ready-ups cleared.
 func back_to_room() -> void:
 	if not in_lobby:
 		return
@@ -194,7 +184,7 @@ func back_to_room() -> void:
 	members_updated.emit()
 
 
-## Host only: tell a member to leave (Steam has no kick of its own).
+## Host only. Steam has no kick of its own.
 func kick(steam_id: int) -> void:
 	if is_host and in_lobby and steam_id != SteamManager.steam_id:
 		Net.send_to(steam_id, {t = "kick"})
@@ -207,7 +197,7 @@ func _on_net_message(sender: int, msg: Dictionary) -> void:
 
 
 func seats_taken() -> Dictionary:
-	var taken := {}  # seat -> steam_id
+	var taken := {} # seat -> steam_id
 	for m in members:
 		if m.seat >= 0:
 			taken[m.seat] = m.steam_id
@@ -217,7 +207,7 @@ func seats_taken() -> Dictionary:
 # --- Steam callbacks ----------------------------------------------------
 
 func _on_lobby_created(result: int, new_lobby_id: int) -> void:
-	if result != 1:  # 1 == k_EResultOK
+	if result != 1: # k_EResultOK
 		lobby_error.emit("couldn't create lobby (%d)" % result)
 		return
 	lobby_id = new_lobby_id
@@ -230,7 +220,7 @@ func _on_lobby_created(result: int, new_lobby_id: int) -> void:
 	_steam.setLobbyData(lobby_id, LISTED, "1" if _pending_listed else "0")
 	_steam.setLobbyData(lobby_id, PLAYERS, str(player_count))
 	_steam.setLobbyMemberData(lobby_id, PLAYER_NAME, SteamManager.persona_name)
-	_steam.setLobbyMemberData(lobby_id, SEAT, "0")   # host takes seat 0
+	_steam.setLobbyMemberData(lobby_id, SEAT, "0") # host takes seat 0
 	_steam.setLobbyMemberData(lobby_id, READY, "0")
 	Net.use_steam(lobby_id)
 	_rebuild_members()
@@ -239,12 +229,11 @@ func _on_lobby_created(result: int, new_lobby_id: int) -> void:
 
 
 func _on_lobby_joined(this_lobby: int, _permissions: int, _locked: bool, response: int) -> void:
-	if response != 1:  # 1 == k_EChatRoomEnterResponseSuccess
+	if response != 1: # k_EChatRoomEnterResponseSuccess
 		lobby_error.emit("couldn't join lobby (%d)" % response)
 		return
-	# createLobby fires lobby_joined for the creator too - _on_lobby_created has
-	# already set everything up, and re-writing member-data would reset our
-	# seat. So: if we're already in this lobby, we made it.
+	# lobby_joined fires for the creator too. We already set up, and rewriting
+	# member data would reset our seat.
 	if in_lobby and lobby_id == this_lobby:
 		return
 	lobby_id = this_lobby
@@ -258,7 +247,7 @@ func _on_lobby_joined(this_lobby: int, _permissions: int, _locked: bool, respons
 	_rebuild_members()
 	lobby_entered.emit(is_host)
 	members_updated.emit()
-	_maybe_start()  # in case the host already flipped state while we were joining
+	_maybe_start() # the host may have started while we joined
 
 
 func _on_lobby_match_list(lobbies: Array) -> void:
@@ -270,7 +259,7 @@ func _on_lobby_match_list(lobbies: Array) -> void:
 		if str(_steam.getLobbyData(id, LOBBY_STATE)) == "starting":
 			continue
 		if str(_steam.getLobbyData(id, LISTED)) == "0":
-			continue  # code / invite only
+			continue # code / invite only
 		browse_results.append({
 			lobby_id = id,
 			host_name = str(_steam.getLobbyData(id, HOST_NAME)),
@@ -311,15 +300,13 @@ func _guard() -> bool:
 	return true
 
 
-## Clients read the host-written seat count out of lobby-data. Falls back to the
-## current value if the key isn't set yet (an older host, or a race on join).
+## Clients read the seat count from lobby data, keeping the current value if unset.
 func _read_player_count() -> void:
 	var raw := str(_steam.getLobbyData(lobby_id, PLAYERS))
 	if raw != "":
 		player_count = clampi(int(raw), 2, MAX_PLAYERS)
 
 
-## Lobby chat needs no connection: everyone in the lobby can be reached.
 func get_connected_peer_count() -> int:
 	return maxi(members.size() - 1, 0)
 
@@ -328,7 +315,7 @@ func all_peers_connected() -> bool:
 	return in_lobby
 
 
-## Steam picked a new owner (the host left): follow it.
+## Steam picked a new owner: follow it.
 func _on_host_changed(new_host: int) -> void:
 	is_host = new_host == SteamManager.steam_id
 	_rebuild_members()
@@ -357,8 +344,8 @@ func _rebuild_members() -> void:
 		})
 
 
-## Give every member a seat: keep valid distinct choices, fill the rest by lowest
-## free index (host first). Returns { steam_id -> seat }.
+## Give every member a seat: keep valid distinct picks, fill the rest from the
+## lowest free index. Returns {steam_id -> seat}.
 func _resolve_seats() -> Dictionary:
 	var seat_map := {}
 	var used := {}
@@ -390,7 +377,7 @@ func _maybe_start() -> void:
 		return
 	var game_seed := int(parsed.get("seed", 0))
 	if game_seed == _done_seed or game_seed == _started_seed:
-		return # the round we just finished, or the one we're already in
+		return
 	var seat_map := {}
 	var names := {}
 	for key in parsed.seats:

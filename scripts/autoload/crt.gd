@@ -1,5 +1,5 @@
 extends CanvasLayer
-## Autoload: the CRT screen effect over the whole game, plus the matching mouse warp.
+## Autoload: the CRT effect, plus the matching mouse warp.
 
 @export var enabled := true:
 	set(value):
@@ -31,12 +31,12 @@ func _ready() -> void:
 	add_child(_rect)
 
 
-## True while the CRT is bending the picture (and so mouse input needs bending too).
+## True while the picture is warped, so mouse input needs warping too.
 func active() -> bool:
 	return enabled and _rect != null
 
 
-## Screen point -> the point the CRT shows there (crt.gdshader's warp()).
+## Screen point -> where the CRT shows it (crt.gdshader's warp()).
 func warp(point: Vector2) -> Vector2:
 	if not active():
 		return point

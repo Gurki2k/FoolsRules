@@ -24,7 +24,7 @@ if [ "$1" = "rejoin" ]; then
   timeout 110 $P --fake-steam=3 --role=rejoin --seat=2 $C > "$D/g2b.log" 2>&1 &
 fi
 if [ "$1" = "kick" ]; then
-  wait $G2; sleep 1   # kicked guest 2 is out: a fresh seat-2 player takes the place
+  wait $G2; sleep 1 # a fresh player takes the kicked guest's seat
   timeout 110 $P --fake-steam=4 --role=join --seat=2 $C > "$D/g3.log" 2>&1 &
 fi
 wait
