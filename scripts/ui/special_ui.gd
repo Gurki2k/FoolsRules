@@ -299,8 +299,6 @@ func _tags_for(seat: int) -> Array[String]:
 		tags.append("BLACK MARKET")
 	if e._throw_in_locked.has(seat):
 		tags.append("NO THROW-INS")
-	if e._throw_in_locked_next.has(seat):
-		tags.append("MUZZLED NEXT")
 	if e._denounced_seat == seat:
 		tags.append("DEFENDS NEXT")
 	return tags

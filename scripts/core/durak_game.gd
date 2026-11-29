@@ -38,6 +38,10 @@ const CURSE_POOL: Array[StringName] = [&"deadweight", &"millstone", &"muzzle"]
 const DRAFT_DEFENSIVE_IDS: Array[StringName] = [
 	&"overwhelm_bulwark", &"light", &"barbed_cull", &"sift",
 ]
+## Refill tweaks: fine, but dull - offered at REFILL_WEIGHT the odds of any
+## other card, and not at all once the talon is too thin to refill from.
+const REFILL_IDS: Array[StringName] = [&"light", &"greedy_last", &"barbed_cull", &"ration_card"]
+const REFILL_WEIGHT := 0.35
 
 enum Phase { ATTACK, DEFEND, TAKING, SPECIAL_CHOICE, GAME_OVER }
 
@@ -128,9 +132,8 @@ var _refill_target_override: Dictionary = {}  # seat -> target, consumed by _ref
 var _refill_priority_seat: int = -1           # this seat refills first, this round only
 var _refill_last_seat: int = -1               # this seat refills last, this round only
 var _throw_in_locked: Dictionary = {}         # seat -> true: no attack/throw-in this bout
-var _throw_in_locked_next: Dictionary = {}    # queued to activate next bout (Muzzle: "next round")
 var joker_shut := false                       # the Joker went down this bout: no more attacks or throw-ins
-var _refill_from_discard: Dictionary = {}     # seat -> true: refills from the discard this round (Black Market)
+var _refill_from_discard: Dictionary = {}     # seat -> true: picks this round's refill from the discard (Black Market)
 var _denounced_seat: int = -1                 # defends the next bout (Denunciation), -1 = none
 var _last_throw_in_special: StringName = &""  # most recent special thrown in with a throw-in effect (Samizdat)
 var _reserve_drawn_this_round: Dictionary = {} # seat -> true: already drew its one queued reserve card this round
@@ -260,7 +263,7 @@ func get_legal_actions(seat: int) -> Array[Dictionary]:
 	# of a rank already on the table, or pass
 	if joker_shut:
 		return actions
-	if _can_add_attack(seat) and not _throw_in_locked.has(seat):
+	if _can_add_attack(seat) and not _throw_in_locked.has(seat) and not is_muzzled(seat):
 		var ranks_on_table := _table_ranks()
 		var any_rank: bool = effects != null and effects.any_rank_throw_in(self)  # Blackout
 		for card in hands[seat]:
@@ -464,25 +467,39 @@ func _catchup_seat() -> int:
 
 
 func _roll_offer(seat: int, size: int) -> Array[CardData]:
-	var pool := DRAFT_POOL.duplicate()  # boons only - see the class doc comment
+	# ponytail: "too thin" = fewer cards than seats, tune if refill cards still feel wasted late
+	var refills_ok := deck.size() >= num_players
+	var pool := DRAFT_POOL.filter(func(id): return refills_ok or id not in REFILL_IDS)
 	var chosen: Array[StringName] = []
 	for _i in mini(size, DRAFT_OFFER_SIZE):
 		if pool.is_empty():
 			break
-		var id: StringName = pool[_rng.randi_range(0, pool.size() - 1)]
+		var id := _pick_weighted(pool)
 		pool.erase(id)
 		chosen.append(id)
 	if size > DRAFT_OFFER_SIZE:  # spec 4.3: the 4th, catch-up slot leans defensive
 		var defensive: Array[StringName] = DRAFT_DEFENSIVE_IDS.filter(
-			func(id): return id not in chosen)
+			func(id): return id not in chosen and (refills_ok or id not in REFILL_IDS))
 		if defensive.is_empty():
-			defensive = DRAFT_POOL.filter(func(id): return id not in chosen)
+			defensive = pool.filter(func(id): return id not in chosen)
 		if not defensive.is_empty():
 			chosen.append(defensive[_rng.randi_range(0, defensive.size() - 1)])
 	var offer: Array[CardData] = []
 	for id in chosen:
 		offer.append(_make_special_card(id))
 	return offer
+
+
+func _pick_weighted(pool: Array) -> StringName:
+	var total := 0.0
+	for id in pool:
+		total += REFILL_WEIGHT if id in REFILL_IDS else 1.0
+	var r := _rng.randf() * total
+	for id in pool:
+		r -= REFILL_WEIGHT if id in REFILL_IDS else 1.0
+		if r < 0.0:
+			return id
+	return pool[-1]
 
 
 ## A freshly manufactured special card for the draft. Not part of pool_size()'s
@@ -806,7 +823,7 @@ func _apply_draft_pick(seat: int, card: CardData) -> void:
 	draft_offers[seat] = []
 	draft_picks_used[seat] += 1
 	reserve_cards_created += 1
-	effect_log.append("P%d drafts %s into their reserve" % [seat, SpecialCards.DEFS[card.special].name])
+	effect_log.append("P%d drafts a card into their reserve" % seat) # which one stays secret
 	state_changed.emit()
 
 
@@ -923,10 +940,7 @@ func _resolve_bout(defender_took: bool) -> void:
 
 	_pending_attacker = _next_active(defender) if defender_took else defender
 
-	# Muzzle's "next round" lockout activates for the bout that's about to
-	# start, not the one that just ended - this is the boundary between them.
-	_throw_in_locked = _throw_in_locked_next
-	_throw_in_locked_next = {}
+	_throw_in_locked = {} # Iron Curtain lasts this bout only
 	joker_shut = false
 
 	# Spec 4.2/4.3: offered before refill, while "holding the most cards" is
@@ -985,8 +999,20 @@ func _advance_refill() -> void:
 		var target := _refill_target(seat)
 		var drawn: Array[CardData] = []
 
+		# Black Market: before drawing, pick this refill's cards out of the
+		# discard's last 5 (one at a time); whatever's still short comes from
+		# the talon as usual once the choice resumes this loop.
+		if _refill_from_discard.has(seat) and hands[seat].size() < target and not discard.is_empty():
+			_refill_from_discard.erase(seat)
+			_refill_target_override[seat] = target # re-read (and consumed again) on resume
+			var n := mini(5, discard.size())
+			_request_special_choice(seat, "black_market", {
+				pool = discard.slice(discard.size() - n), picks = mini(target - hands[seat].size(), n),
+				taken = []}, "refill_continue")
+			return
+
 		while hands[seat].size() < target:
-			var talon_left := _shared_left(seat)
+			var talon_left := not deck.is_empty()
 			var reserve_left := not reserves[seat].is_empty()
 			var card: CardData
 			if reserve_left and (not talon_left or not _reserve_drawn_this_round.has(seat)):
@@ -998,7 +1024,7 @@ func _advance_refill() -> void:
 				card = reserves[seat].pop_front()
 				_reserve_drawn_this_round[seat] = true
 			elif talon_left:
-				card = _draw_shared(seat)
+				card = deck.pop_back()
 			else:
 				break  # nothing left anywhere for this seat, regardless of target
 			hands[seat].append(card)
@@ -1062,29 +1088,25 @@ func _skip_stuck_leader(seat: int) -> int:
 	return seat
 
 
+## Muzzle (a curse): no throw-ins while it's in your hand. Leading is still
+## fine, and leading with it (or defending with it) is how you get rid of it.
+func is_muzzled(seat: int) -> bool:
+	return hands[seat].any(func(c): return c.special == &"muzzle")
+
+
 ## Spilt Samogon: any stuck card whose wait is over joins the bout that just
 ## opened as an extra unbeaten attack - only while there's room under the
 ## attack cap ("if it's legal"); otherwise it keeps waiting for a later bout.
-## Thrown "by" the lead attacker (who it would rebound to).
+## Thrown "by" the lead attacker (who it would rebound to). The spill only
+## sticks once: it comes back as a plain card, so beating it again discards it.
 func _resurface_stuck(lead_seat: int) -> void:
 	for entry in stuck.duplicate():
 		if entry.bouts > 0 or table.size() >= _current_attack_cap():
 			continue
 		stuck.erase(entry)
+		entry.card.special = &""  # spent - an ordinary card from here on
 		table.append({attack = entry.card, defense = null, thrower = lead_seat, rebounded = false})
 		effect_log.append("Spilt Samogon comes unstuck - P%d has another card to beat" % defender)
-
-
-## Black Market: a seat refilling from the discard draws its top card;
-## everyone else (and that seat, once the discard runs dry) uses the talon.
-func _shared_left(seat: int) -> bool:
-	return not deck.is_empty() or (_refill_from_discard.has(seat) and not discard.is_empty())
-
-
-func _draw_shared(seat: int) -> CardData:
-	if _refill_from_discard.has(seat) and not discard.is_empty():
-		return discard.pop_back()
-	return deck.pop_back()
 
 
 ## Takes a card out of the game for good (Flame Hazard, Purge): wherever it

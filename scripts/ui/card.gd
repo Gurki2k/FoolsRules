@@ -74,8 +74,28 @@ func set_special(id: StringName) -> void:
 	if known or _fx != null:
 		# the Joker gets the gold metal treatment instead of a frame + nameplate
 		var is_joker := id == &"joker"
-		_fx_material().set_shader_parameter("special", 1.0 if known and not is_joker else 0.0)
+		var framed := known and not is_joker
 		_fx_material().set_shader_parameter("joker", 1.0 if is_joker else 0.0)
+		if _framed and not framed:
+			_shed_frame() # a spent special (Spilt Samogon, Sift) burns its paint off
+		else:
+			_fx_material().set_shader_parameter("special", 1.0 if framed else 0.0)
+		_framed = framed
+
+
+const SHED_TIME := 0.9
+var _framed := false # the family frame + nameplate is showing
+
+
+## The burn's char front (card_fx.gdshader `shed`) eats the frame and
+## nameplate, then the card is left plain.
+func _shed_frame() -> void:
+	Sfx.fire()
+	var tween := create_tween()
+	tween.tween_method(func(v: float): _fx_material().set_shader_parameter("shed", v), 0.0, 1.0, SHED_TIME)
+	tween.tween_callback(func():
+		_fx_material().set_shader_parameter("special", 0.0)
+		_fx_material().set_shader_parameter("shed", 0.0))
 
 
 ## Shared hover behaviour (draft overlay, Card Archive): ease toward

@@ -38,6 +38,7 @@ uniform float stripes = 0.0;    // 1 = family frame drawn as black/ochre warning
 uniform float irradiated = 0.0; // status: sickly green, pulsing (Fallout)
 uniform float frozen = 0.0;     // status: frost creeping in from the edges (Frostbite)
 uniform float burn = 0.0;       // 0..1: the card burning away (Flame Hazard, Purge)
+uniform float shed = 0.0;      // 0..1: a spent special's frame + nameplate burning off (card.gd set_special)
 uniform float sticky = 0.0;     // 1 = stuck to the table edge (Spilt Samogon): amber glaze + drips
 uniform float ink_fleck_light = 1.0; // flecks: 1 = paper showing through, 0 = dark dirt
 uniform float print_damage : hint_range(0.0, 2.0) = 1.0; // the rare big stuff: rubbed-off patches, chips, scratches
@@ -100,6 +101,16 @@ float blobs(vec2 p, float cells, float odds, float rmin, float rmax, float hard)
 float ink_at(sampler2D t, vec2 a) {
 	vec3 c = texture(t, a).rgb;
 	return 1.0 - smoothstep(0.55, 0.8, min(c.r, min(c.g, c.b)));
+}
+
+// The char front shared by `burn` (whole card) and `shed` (special paint only):
+// noise n vs a front t that sweeps from -0.1 to 1.15. Behind it the caller
+// cuts away; on it an ember line; just ahead of it a scorch.
+float char_noise(vec2 nuv) { return vnoise(nuv * 5.0) * 0.65 + vnoise(nuv * 17.0) * 0.35; }
+vec3 char_front(vec3 col, float n, float t, float scorch) {
+	if (n < t)
+		return mix(vec3(1.0, 0.78, 0.25), vec3(0.9, 0.25, 0.05), clamp((t - n) / 0.05, 0.0, 1.0));
+	return col * (1.0 - scorch * (1.0 - smoothstep(t, t + 0.12, n)));
 }
 
 void vertex() {
@@ -261,6 +272,11 @@ void fragment() {
 		// Wear, shared by every face: cel grime blotches, foxing spots, and
 		// chipped paint where the edges get handled.
 		vec2 nuv = uv + seed;
+		// a spent special (Spilt Samogon back off the table edge): the burn's
+		// char front eats the family paint only, leaving the plain card behind
+		float shed_n = char_noise(nuv);
+		float shed_t = shed * 1.25 - 0.1;
+		bool paint_on = special > 0.5 && (shed <= 0.0 || shed_n >= shed_t - 0.05);
 		float grime = step(0.62, vnoise(nuv * 3.5) * 0.7 + vnoise(nuv * 15.0) * 0.3);
 		float fox = step(0.9, vnoise(nuv * 18.0)) * step(0.5, vnoise(nuv * 4.0)); // sparse clusters
 		float chip = step(0.72, vnoise(nuv * 24.0)) * step(edge_dist, 0.032);
@@ -333,7 +349,7 @@ void fragment() {
 			tex.rgb *= paper;
 			// Specials: the same two-tone rounded frame as trump, in family paint,
 			// chipped through to the card stock along the worn edges.
-			if (special > 0.5 && edge_dist < 0.045 && chip < 0.5) {
+			if (paint_on && edge_dist < 0.045 && chip < 0.5) {
 				vec3 paint = edge_dist < 0.015 ? family_outline : family_color;
 				if (stripes > 0.5 && edge_dist >= 0.015) // Hazards: warning stripes, not a solid paint
 					paint = mix(family_color, family_outline, step(0.5, fract((uv.x * 0.69 + uv.y) * 9.0)));
@@ -351,13 +367,15 @@ void fragment() {
 					ink = mix(ink, vec3(1.0, 0.8, 0.7), 0.45); // red on soot: keep the hue, lift it
 				}
 				tex.rgb = mix(paint, ink, ink_m);
+				if (shed > 0.0)
+					tex.rgb = char_front(tex.rgb, shed_n, shed_t, 0.5);
 			}
 		}
 
 		// Special nameplate: a stencilled paint strip across the bottom, ragged
 		// edges and worn speckles showing the card underneath (the name itself
 		// is card.tscn's SpecialLabel).
-		if (special > 0.5 && face > 0.5 && joker < 0.5) {
+		if (paint_on && face > 0.5 && joker < 0.5) {
 			vec2 r = vec2(abs(uv.x - 0.5), abs(uv.y - 0.905));
 			float inside = min(0.43 - r.x, 0.075 - r.y) + (vnoise(nuv * 45.0) - 0.5) * 0.01;
 			if (inside > 0.0) {
@@ -373,7 +391,10 @@ void fragment() {
 				vec4 t = texture(name_tex, tuv);
 				tex.rgb = mix(tex.rgb, t.rgb, t.a * (1.0 - 0.6 * step(0.86, vnoise(nuv * 40.0))));
 				tex.a = max(tex.a, t.a);
+				inside = max(inside, t.a);
 			}
+			if (shed > 0.0 && inside > 0.0)
+				tex.rgb = char_front(tex.rgb, shed_n, shed_t, 0.5);
 		}
 
 		// --- statuses a Hazard put on this card ---------------------------
@@ -399,15 +420,12 @@ void fragment() {
 			tex.rgb += vec3(0.25, 0.2, 0.1) * step(0.9, vnoise(nuv * 30.0 + TIME * 0.2)) * max(drip, puddle); // glints
 		}
 		if (burn > 0.0) { // burning away: gone behind an ember edge, scorched ahead of it
-			float n = vnoise(nuv * 5.0) * 0.65 + vnoise(nuv * 17.0) * 0.35;
+			float n = char_noise(nuv);
 			float t = burn * 1.25 - 0.1;
-			if (n < t - 0.05) {
+			if (n < t - 0.05)
 				tex.a = 0.0;
-			} else if (n < t) {
-				tex.rgb = mix(vec3(1.0, 0.78, 0.25), vec3(0.9, 0.25, 0.05), (t - n) / 0.05);
-			} else {
-				tex.rgb *= 1.0 - 0.75 * (1.0 - smoothstep(t, t + 0.12, n));
-			}
+			else
+				tex.rgb = char_front(tex.rgb, n, t, 0.75);
 		}
 
 		// Tilt light, cel style: the half tipped toward you steps up a band, the

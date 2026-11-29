@@ -39,13 +39,13 @@ static var _reserve_draw_seen := 0
 ## via refill; millstone/deadweight: talon-seeded, drawn straight from the
 ## talon or dealt into an opening hand - see _seed_talon_curses()), not just
 ## offered/present and never checked.
-const WHILE_HELD_IDS: Array[StringName] = [&"light", &"millstone", &"deadweight"]
+const WHILE_HELD_IDS: Array[StringName] = [&"light", &"millstone", &"deadweight", &"muzzle"]
 static var _while_held_seen := {}   # id -> games count
 
 ## games in which an event-fired special actually logged doing something -
 ## SpecialEffects.handle() prefixes every message with the card's display
 ## name, so this is a generic "did it fire" tally, not per-card boilerplate.
-const EVENT_KEYWORDS := ["Sift", "Barbed", "Cull", "Greedy", "Last", "Muzzle", "Holdout", "Tithe",
+const EVENT_KEYWORDS := ["Sift", "Barbed", "Cull", "Greedy", "Last", "Holdout", "Tithe",
 	"Rebound", "Singleout", "Scramble", "Turnabout", "Palm", "Forge", "Stack",
 	"Requisition", "Samizdat", "Solidarity", "Black Market", "Ration Card", "Denunciation",
 	"Propaganda", "Iron Curtain", "Flame Hazard", "Fallout", "Frostbite", "Purge", "Joker",
@@ -99,6 +99,7 @@ var _this_game_events: Dictionary = {}
 var _this_game_query_only: Dictionary = {}
 var _this_game_drafted := false
 var _this_game_drew_reserve := false
+var _this_game_stuck: Dictionary = {} # card -> true while stuck, false once it came back
 
 
 func _play_random_game(game_seed: int, players: int) -> Dictionary:
@@ -112,6 +113,7 @@ func _play_random_game(game_seed: int, players: int) -> Dictionary:
 	_this_game_query_only = {}
 	_this_game_drafted = false
 	_this_game_drew_reserve = false
+	_this_game_stuck = {}
 
 	while not game.is_finished():
 		steps += 1
@@ -126,6 +128,16 @@ func _play_random_game(game_seed: int, players: int) -> Dictionary:
 		var problem := _check_invariants(game)
 		if problem != "":
 			return {ok = false, steps = steps, msg = problem}
+
+		# Spilt Samogon sticks once: a spill that came back never sticks again
+		var now_stuck := game.stuck.map(func(e): return e.card)
+		for card in _this_game_stuck:
+			if card not in now_stuck:
+				_this_game_stuck[card] = false
+		for card in now_stuck:
+			if _this_game_stuck.get(card, true) == false:
+				return {ok = false, steps = steps, msg = "Spilt Samogon %s stuck a second time" % card}
+			_this_game_stuck[card] = true
 
 		if not _this_game_saw_overwhelm_bulwark:
 			for pair in game.table:
@@ -358,13 +370,15 @@ func _check_deadweight(game: DurakGame) -> String:
 	return ""
 
 
-## Targeted assertion for Muzzle (spec 5, Payload): a seat currently locked
-## out (_throw_in_locked, "next round") must never be offered a *throw-in*.
+## Targeted assertion for Muzzle / Iron Curtain: a seat holding the Muzzle or
+## locked out this bout must never be offered a *throw-in*.
 ## Leading a fresh bout (empty table) isn't a throw-in and stays allowed.
 func _check_muzzle(game: DurakGame) -> String:
 	if game.table.is_empty():
 		return ""
-	for seat in game._throw_in_locked:
+	for seat in game.num_players:
+		if not game._throw_in_locked.has(seat) and not game.is_muzzled(seat):
+			continue
 		for action in game.get_legal_actions(seat):
 			if action.type == "attack":
 				return "seat %d muzzled but offered an attack" % seat

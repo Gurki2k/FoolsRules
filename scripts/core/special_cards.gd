@@ -108,8 +108,8 @@ const DEFS := {
 		rank_hint = 6, note = "holder refills to 7",
 	},
 	&"muzzle": {
-		name = "Muzzle", family = Family.PAYLOAD, trigger = &"on_pickup",
-		rank_hint = 7, note = "whoever picks this up cannot throw in cards next round",
+		name = "Muzzle", family = Family.PAYLOAD, trigger = &"while_held",
+		rank_hint = 7, note = "while it's in your hand you can't throw in - lead or defend with it to get rid of it",
 	},
 
 	# --- Pass / deflect: the only family that picks a target (spec 5) ---
@@ -163,7 +163,7 @@ const DEFS := {
 	},
 	&"samogon": {
 		name = "Spilt Samogon", family = Family.SLEIGHT, trigger = &"on_defense_success",
-		rank_hint = 8, note = "when it's beaten as an attack, it sticks to the table instead of being discarded - two attacks later it comes back as an extra attack, against whoever's defending then",
+		rank_hint = 8, note = "when it's beaten as an attack, it sticks to the table instead of being discarded - two attacks later it comes back once as an extra attack (now a plain card), against whoever's defending then",
 	},
 	&"requisition": {
 		name = "Requisition", family = Family.SLEIGHT, trigger = &"on_defense_success",
@@ -181,7 +181,7 @@ const DEFS := {
 	# --- Refills (cross-family additions) -----------------------------
 	&"black_market": {
 		name = "Black Market", family = Family.ECONOMY, trigger = &"on_throw_in",
-		rank_hint = 8, note = "this round you refill from the top of the discard pile instead of the talon",
+		rank_hint = 8, note = "this round you pick your refill from the last 5 cards in the discard pile, before drawing from the talon",
 	},
 	&"ration_card": {
 		name = "Ration Card", family = Family.ECONOMY, trigger = &"on_throw_in",

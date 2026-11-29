@@ -2167,19 +2167,23 @@ func _update_special_choice_timer() -> void:
 		_special_choice_deadline = now + special_choice_seconds
 	var remaining := _special_choice_deadline - now
 	var shown := "%s   %d" % [_choice_banner(), ceili(maxf(remaining, 0.0))]
-	if _choice_kind() == "stack":
+	if _choice_kind() in OVERLAY_CHOICES:
 		_turn_banner.visible = false # the overlay's title says it
 	elif _turn_banner.text != shown:
 		_turn_banner.text = shown
 		_turn_banner.reset_size()
 		_turn_banner.position.x = 960.0 - _turn_banner.size.x * 0.5
 	if _draft_overlay.visible and _draft_pick_actions().is_empty():
-		_draft_countdown.text = "auto-picks in %d..." % ceili(maxf(remaining, 0.0)) # Stack
+		_draft_countdown.text = "auto-picks in %d..." % ceili(maxf(remaining, 0.0)) # Stack / Black Market
 	_countdown_tick("special", remaining)
 	if remaining <= 0.0:
 		_special_choice_deadline = -1.0
 		_forge_pick = null
 		_submit(choices[randi() % choices.size()])
+
+
+## Choices picked from cards laid out in the draft overlay.
+const OVERLAY_CHOICES := ["stack", "black_market"]
 
 
 ## The pending choice's kind ("palm", "stack", "forge_source"...) when it's
@@ -2196,6 +2200,7 @@ func _choice_banner() -> String:
 		"singleout": return "SINGLEOUT  ·  PICK WHO DEFENDS"
 		"denounce": return "DENUNCIATION  ·  PICK WHO DEFENDS NEXT"
 		"stack": return "STACK  ·  SET THE TALON'S ORDER"
+		"black_market": return "BLACK MARKET  ·  PICK FROM THE DISCARD"
 		"forge_target": return "FORGE  ·  PICK A CARD TO CHANGE"
 		"forge_source": return "FORGE  ·  PICK A CARD TO COPY FROM"
 	return "YOUR MOVE  ·  CHOOSE"
@@ -2383,8 +2388,10 @@ func _unplayable_reason(card: CardData) -> String:
 		return "Doesn't beat anything on the table - you need a higher card of the same suit, or a trump."
 	if joker:
 		return "The Joker only defends - it can't attack or be thrown in."
+	if game.is_muzzled(human_seat) and not game.table.is_empty():
+		return "Muzzled - no throw-ins while you hold the Muzzle. Lead or defend with it to get rid of it."
 	if game._throw_in_locked.has(human_seat):
-		return "Muzzled - you can't throw in this round."
+		return "Iron Curtain - only the lead attacker can throw in this attack."
 	if game.table.is_empty():
 		return "This card can't lead an attack."
 	if card.status == &"frozen":
@@ -3180,7 +3187,7 @@ func _update_status() -> void:
 	if not game.is_finished() and _waiting_for_human and not game._draft_pause_active() and not _human_actions().is_empty():
 		match game.phase:
 			DurakGame.Phase.SPECIAL_CHOICE:
-				text = "" if _choice_kind() == "stack" else _choice_banner()
+				text = "" if _choice_kind() in OVERLAY_CHOICES else _choice_banner()
 			_:
 				text = "YOUR MOVE  ·  DEFEND" if human_seat == game.defender else "YOUR MOVE  ·  ATTACK"
 	_turn_banner.visible = text != ""
@@ -3248,6 +3255,13 @@ func _update_reserve_ui() -> void:
 		_draft_overlay.visible = true
 		_draft_title.text = "Stack: pick the %s card off the talon" % _ordinal(placed.size() + 1)
 		_rebuild_draft_cards(draft_actions, placed)
+		return
+	if _choice_kind() == "black_market":
+		# same overlay: the discard's last cards face-up, click the ones you want
+		var left: int = game._special_choice.picks - game._special_choice.taken.size()
+		_draft_overlay.visible = true
+		_draft_title.text = "Black Market: take %d more from the discard" % left
+		_rebuild_draft_cards(_special_choice_actions())
 		return
 	_rebuild_draft_cards(draft_actions)
 

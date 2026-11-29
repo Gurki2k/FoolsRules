@@ -24,9 +24,6 @@ func handle(id: StringName, card: CardData, trigger: int, game, ctx: Dictionary)
 		&"sift":
 			if trigger == DurakGame.Trigger.ON_PICKUP:
 				_sift(game, card)
-		&"muzzle":
-			if trigger == DurakGame.Trigger.ON_PICKUP:
-				_muzzle(game, ctx.seat)
 		&"barbed_cull":
 			if trigger != DurakGame.Trigger.ON_DEFENSE_SUCCESS:
 				return
@@ -85,7 +82,7 @@ func handle(id: StringName, card: CardData, trigger: int, game, ctx: Dictionary)
 		&"black_market":
 			if trigger == DurakGame.Trigger.ON_THROW_IN:
 				game._refill_from_discard[ctx.seat] = true
-				game.effect_log.append("Black Market: P%d refills from the discard pile this round" % ctx.seat)
+				game.effect_log.append("Black Market: P%d picks their refill from the discard pile this round" % ctx.seat)
 		&"ration_card":
 			if trigger == DurakGame.Trigger.ON_THROW_IN:
 				_ration_card(game, ctx.seat)
@@ -265,12 +262,8 @@ func _last(game) -> void:
 
 
 # --- Payload ---------------------------------------------------------------
-# Muzzle. (Deadweight is can_play_attack()/can_play_defense()-only, above;
-# Millstone is refill_target()-only.)
-
-func _muzzle(game, seat: int) -> void:
-	game._throw_in_locked_next[seat] = true
-	game.effect_log.append("Muzzle locks P%d out of throwing in next round" % seat)
+# (Deadweight is can_play_attack()/can_play_defense()-only, above; Millstone
+# is refill_target()-only; Muzzle is DurakGame.is_muzzled().)
 
 
 func _card_price(card: CardData, trump: int) -> int:
@@ -288,7 +281,7 @@ func _holdout(game, seat: int) -> void:
 	var idx: int = game._rng.randi_range(0, game.discard.size() - 1)
 	var card: CardData = game.discard.pop_at(idx)
 	game.hands[seat].append(card)
-	game.effect_log.append("Holdout takes a %s from the discard into P%d's hand" % [str(card), seat])
+	game.effect_log.append("Holdout takes a card from the discard into P%d's hand" % seat)
 
 
 ## Opposite of Cull's "worst card" (spec 5): every active seat with a hand
@@ -338,7 +331,7 @@ func special_choice_actions(choice: Dictionary, game, seat: int) -> Array[Dictio
 				if choice.kind == "singleout" and other == game.attacker:
 					continue
 				actions.append({type = "special_choice", player = seat, target = other})
-		"stack":
+		"stack", "black_market":
 			for card in choice.pool:
 				actions.append({type = "special_choice", player = seat, card = card})
 		"forge_target":
@@ -375,6 +368,16 @@ func apply_special_choice(choice: Dictionary, game, seat: int, action: Dictionar
 			if not choice.pool.is_empty():
 				return false
 			_finish_stack(game, seat, choice.order)
+			return true
+		"black_market":
+			choice.pool.erase(action.card)
+			choice.taken.append(action.card)
+			game.discard.erase(action.card)
+			game.hands[seat].append(action.card)
+			if choice.taken.size() < choice.picks and not choice.pool.is_empty():
+				return false
+			game.effect_log.append("Black Market: P%d takes %d card%s from the discard" % [
+				seat, choice.taken.size(), "" if choice.taken.size() == 1 else "s"])
 			return true
 		"forge_target":
 			choice.kind = "forge_source"
