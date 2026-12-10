@@ -7,14 +7,7 @@ uniform vec4 fill : source_color = vec4(0.07, 0.065, 0.055, 1.0);
 uniform vec4 stripe : source_color = vec4(0.62, 0.18, 0.14, 1.0);
 const float EDGE = 0.08; // torn edge wander and stripe run-up
 
-float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-float vnoise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x),
-		mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
-}
+#include "res://shaders/noise.gdshaderinc"
 
 void fragment() {
 	vec2 uv = SCREEN_UV;
