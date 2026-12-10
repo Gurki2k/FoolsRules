@@ -1,5 +1,12 @@
+class_name CardView
 extends Sprite2D
 ## One card's view. Game logic uses CardData and never touches this.
+
+# Layout state, set by whoever is placing the card (the board, the archive).
+var home_pos := Vector2.ZERO # where it rests
+var home_scale := Vector2.ONE
+var motion: Tween # the tween currently moving it, if any
+var held := false # dropped on the table, waiting for the move to land
 
 # Deck skin: <suit>_<rank>.png + back_*.png.
 const CARD_SET := "og_set"

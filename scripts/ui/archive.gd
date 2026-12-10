@@ -21,8 +21,8 @@ var _cells: Array[Dictionary] = []
 var _hovered: Control
 var _pages: Array[Control] = []
 var _closeup: Control
-var _closeup_view: Sprite2D
-var _pulled: Sprite2D # the binder card being viewed, hidden till the close-up shuts
+var _closeup_view: CardView
+var _pulled: CardView # the binder card being viewed, hidden till the close-up shuts
 var _closeup_tween: Tween # while running, it owns the close-up card
 var _drag_offset = null # grab point on the close-up card, null = not dragging
 var _drag_spin := 0.0 # swing speed of the held card
@@ -211,7 +211,7 @@ func _cell(spec: Dictionary) -> Control:
 	var home := CELL * 0.5 + Vector2(float(h % 9) - 4.0, float((h / 9) % 9) - 4.0)
 	view.rotation = (float((h / 81) % 100) / 100.0 - 0.5) * 0.08 # slight random tilt
 	view.position = home
-	view.set_meta("home_pos", home)
+	view.home_pos = home
 	sleeve.rotation = view.rotation
 	sleeve.pivot_offset = sleeve.size * 0.5
 	sleeve.position += home - CELL * 0.5
@@ -229,22 +229,22 @@ func _cell(spec: Dictionary) -> Control:
 	return cell
 
 
-func _make_card(spec: Dictionary, height: float) -> Sprite2D:
-	var view: Sprite2D = CARD_SCENE.instantiate()
+func _make_card(spec: Dictionary, height: float) -> CardView:
+	var view: CardView = CARD_SCENE.instantiate()
 	view.setup(spec.suit, spec.rank, spec.get("face", true))
 	if spec.has("special"):
 		view.set_special(spec.special)
 	if spec.get("trump", false):
 		view.set_trump_shimmer(true)
 	view.scale = Vector2.ONE * (height / 726.0)
-	view.set_meta("home_scale", view.scale)
+	view.home_scale = view.scale
 	return view
 
 
 # ---------------------------------------------------------------- close-up
 
 ## `source` is the binder card, its sleeve sits empty meanwhile.
-func _open_closeup(spec: Dictionary, source: Sprite2D) -> void:
+func _open_closeup(spec: Dictionary, source: CardView) -> void:
 	_close_closeup(false)
 	_pulled = source
 	_pulled.visible = false
@@ -297,8 +297,8 @@ func _open_closeup(spec: Dictionary, source: Sprite2D) -> void:
 
 
 ## Snap the close-up card out of its sleeve: start on the binder card, overshoot into place.
-func _pull_out(view: Sprite2D, source: Sprite2D, dim: ColorRect) -> void:
-	var rest: Vector2 = view.get_meta("home_scale")
+func _pull_out(view: CardView, source: CardView, dim: ColorRect) -> void:
+	var rest: Vector2 = view.home_scale
 	view.global_position = source.global_position
 	view.rotation = source.global_rotation
 	view.scale = source.global_scale
@@ -324,20 +324,20 @@ func _drop_closeup_card() -> void:
 	var t := create_tween().set_parallel().set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	t.tween_property(view, "position", CLOSEUP_POS, 0.3)
 	t.tween_property(view, "rotation", 0.0, 0.3)
-	t.tween_property(view, "scale", view.get_meta("home_scale"), 0.3)
+	t.tween_property(view, "scale", view.home_scale, 0.3)
 	_closeup_tween = t
 
 
 ## Held close-up card: trails the cursor and leans into the motion.
 ## Swing is a spring on rotation, so a quick flick rocks the card and it wobbles to rest.
-func _drag_closeup_card(view: Sprite2D) -> void:
+func _drag_closeup_card(view: CardView) -> void:
 	var before := view.position
 	view.position = view.position.lerp(_mouse() - _drag_offset * DRAG_SCALE, 0.6)
 	var vel := view.position - before
 	var swing := clampf(vel.x * 0.015, -0.7, 0.7)
 	_drag_spin = (_drag_spin + (swing - view.rotation) * 0.35) * 0.75
 	view.rotation += _drag_spin
-	view.scale = view.scale.lerp(view.get_meta("home_scale") * DRAG_SCALE, 0.3)
+	view.scale = view.scale.lerp(view.home_scale * DRAG_SCALE, 0.3)
 	view.set_hover_tilt(clampf(-vel.y * 0.02, -0.6, 0.6), clampf(vel.x * 0.02, -0.6, 0.6), 0.5)
 	view.set_lifted(true, 0.25)
 
@@ -369,7 +369,7 @@ func _close_closeup(animate := true) -> void:
 			t.tween_property(child, "modulate:a", 0.0, RETURN_TIME)
 	t.tween_property(view, "global_position", source.global_position, RETURN_TIME)
 	t.tween_property(view, "rotation", source.global_rotation, RETURN_TIME)
-	t.tween_property(view, "scale", source.get_meta("home_scale"), RETURN_TIME)
+	t.tween_property(view, "scale", source.home_scale, RETURN_TIME)
 	t.chain().tween_callback(func():
 		box.queue_free()
 		if source != _pulled: # not reopened meanwhile
@@ -378,10 +378,10 @@ func _close_closeup(animate := true) -> void:
 
 
 ## The thunk back into the binder: lands a bit big and settles, with a puff of dust.
-func _land_in_sleeve(view: Sprite2D) -> void:
+func _land_in_sleeve(view: CardView) -> void:
 	Sfx.deal(2.0)
-	view.scale = view.get_meta("home_scale") * 1.12 # hover_follow eases it back down
-	var size: Vector2 = view.texture.get_size() * view.get_meta("home_scale") * 0.8
+	view.scale = view.home_scale * 1.12 # hover_follow eases it back down
+	var size: Vector2 = view.texture.get_size() * view.home_scale * 0.8
 	var puff := ImpactFx.dust(view.get_parent(), view.position, view.rotation, size, 0, 14)
 	view.get_parent().move_child(puff, view.get_index()) # under the card
 
@@ -411,15 +411,15 @@ func _process(_delta: float) -> void:
 		var cell: Control = c.cell
 		if not cell.is_visible_in_tree():
 			continue
-		var view: Sprite2D = c.view
+		var view: CardView = c.view
 		var hovered := cell == _hovered and _closeup == null
 		var local_mouse: Vector2 = cell.get_global_transform().affine_inverse() * mouse
-		view.hover_follow(local_mouse, hovered, view.get_meta("home_pos"), view.get_meta("home_scale"), 0.25, 1.15, 14.0, 14.0)
+		view.hover_follow(local_mouse, hovered, view.home_pos, view.home_scale, 0.25, 1.15, 14.0, 14.0)
 		view.z_index = 5 if hovered else 0
 	if _closeup_view != null and _drag_offset != null:
 		_drag_closeup_card(_closeup_view)
 	elif _closeup_view != null and not (_closeup_tween and _closeup_tween.is_running()):
-		_closeup_view.hover_follow(mouse, true, CLOSEUP_POS, _closeup_view.get_meta("home_scale"),
+		_closeup_view.hover_follow(mouse, true, CLOSEUP_POS, _closeup_view.home_scale,
 			0.15, 1.0, 0.0, 10.0)
 
 

@@ -118,8 +118,8 @@ var game: DurakGame
 # --- view bookkeeping --------------------------------------------------------
 var _card_views: Dictionary = {} # one per face-up card
 var _opponent_backs: Dictionary = {}
-var _talon_stack: Array[Sprite2D] = []
-var _discard_stack: Array[Sprite2D] = []
+var _talon_stack: Array[CardView] = []
+var _discard_stack: Array[CardView] = []
 
 # --- frame state ------------------------------------------------------------
 var _game_id := 0 # bumped per game, stale coroutines bail
@@ -1280,7 +1280,7 @@ func _apply_and_animate(action: Dictionary) -> bool:
 			if before.has(card) or _card_views.has(card):
 				continue
 			var view := _create_view(card)
-			var from: Sprite2D = _draft_card_views.get(card)
+			var from: CardView = _draft_card_views.get(card)
 			if from != null and is_instance_valid(from):
 				view.global_position = from.global_position
 			_card_views[card] = view
@@ -1290,7 +1290,7 @@ func _apply_and_animate(action: Dictionary) -> bool:
 
 	# 1. the played card slides onto the table
 	for card in played:
-		var view: Sprite2D = _card_views.get(card)
+		var view: CardView = _card_views.get(card)
 		if view == null:
 			view = _create_view(card)
 			_card_views[card] = view
@@ -1308,7 +1308,7 @@ func _apply_and_animate(action: Dictionary) -> bool:
 
 	# 1.25 Spilt Samogon slides on or off the table edge
 	for card in stuck_moved:
-		var view: Sprite2D = _card_views.get(card)
+		var view: CardView = _card_views.get(card)
 		if view == null:
 			continue
 		var target := {pos = view.position, angle = 0.0, height = table_card_height}
@@ -1353,7 +1353,7 @@ func _apply_and_animate(action: Dictionary) -> bool:
 		Sfx.fan()
 		if taker == human_seat:
 			for card in taken:
-				var view: Sprite2D = _card_views.get(card)
+				var view: CardView = _card_views.get(card)
 				if view != null:
 					_animate_to(view, _seat_layout(human_seat).origin, 0.0,
 						_fit_scale(view, hand_card_height), clear_anim, 0.0)
@@ -1506,7 +1506,7 @@ func _grow_opponent_backs(seat: int) -> void:
 			_fit_scale(backs[i], opponent_card_height * _opp_scale()), refill_anim, 0.0)
 
 
-func _fit_scale(view: Sprite2D, target_height: float) -> Vector2:
+func _fit_scale(view: CardView, target_height: float) -> Vector2:
 	return Vector2.ONE * (target_height / maxf(view.texture.get_height(), 1.0))
 
 
@@ -1693,7 +1693,7 @@ func _end_drag() -> void:
 			return # a restart dropped it meanwhile
 	if game.phase == DurakGame.Phase.SPECIAL_CHOICE:
 		var picks := _special_choice_actions().filter(func(a): return a.get("card") == _drag.card)
-		var picked: Node2D = _drag.view
+		var picked: CardView = _drag.view
 		_drag = {}
 		if is_instance_valid(picked):
 			picked.z_index = 0
@@ -1737,7 +1737,7 @@ func _end_drag() -> void:
 				return
 
 	# 4. no valid target: glide home
-	var view: Node2D = _drag.view
+	var view: CardView = _drag.view
 	_drag = {}
 	if is_instance_valid(view):
 		view.z_index = 0
@@ -1747,7 +1747,7 @@ func _end_drag() -> void:
 ## while the client waits on the host (rubber banding).
 func _hold_dropped() -> void:
 	if is_instance_valid(_drag.view):
-		_drag.view.set_meta("held", true)
+		_drag.view.held = true
 
 
 func _over_hand(point: Vector2) -> bool:
@@ -1760,7 +1760,7 @@ func _over_hand(point: Vector2) -> bool:
 func _over_table_card(point: Vector2) -> bool:
 	for pair in game.table:
 		for card in [pair.attack, pair.defense]:
-			var view: Sprite2D = _card_views.get(card) if card != null else null
+			var view: CardView = _card_views.get(card) if card != null else null
 			if view != null and _view_rect(view).grow(14).has_point(point):
 				return true
 	return false
@@ -1907,7 +1907,7 @@ func _update_card_tooltip() -> void:
 		# draft cards first, the overlay sits on top
 		for views in [_draft_card_views, _card_views]:
 			for card in views:
-				var view: Sprite2D = views[card]
+				var view: CardView = views[card]
 				if not is_instance_valid(view) or view.texture == null or not view.visible:
 					continue
 				var special: StringName = card.special if card.is_special() and SpecialCards.exists(card.special) else &""
@@ -2144,7 +2144,7 @@ func _process(_delta: float) -> void:
 	var dragging: bool = not _drag.is_empty()
 
 	if dragging and is_instance_valid(_drag.view) and not _drag.get("dropped", false):
-		var dragged: Node2D = _drag.view
+		var dragged: CardView = _drag.view
 		dragged.global_position = dragged.global_position.lerp(
 			mouse - _drag.grab_offset, drag_follow)
 		if dragged.has_method("set_hover_tilt"):
@@ -2178,12 +2178,12 @@ func _process(_delta: float) -> void:
 		var slot: Dictionary = _hand_slots[idx]
 		if not is_instance_valid(slot.view):
 			continue # stale entry, next resync fixes it
-		var view: Node2D = slot.view
+		var view: CardView = slot.view
 		if dragging and view == _drag.view:
 			continue
 		if _is_tweening(view):
 			continue # mid-animation, the tween owns it
-		if view.has_meta("held"):
+		if view.held:
 			continue # waiting on the table for the move to land
 		var raised: bool = view == _hovered_view and _lifts(slot)
 		# lift straight off the arc
@@ -2267,12 +2267,12 @@ func _update_draft_hover() -> void:
 	var t := Time.get_ticks_msec() * 0.001
 	var idx := 0
 	for card in _draft_card_views:
-		var view: Sprite2D = _draft_card_views[card]
+		var view: CardView = _draft_card_views[card]
 		idx += 1
 		if not is_instance_valid(view):
 			continue
-		var home: Vector2 = view.get_meta("home_pos")
-		var home_scale: Vector2 = view.get_meta("home_scale")
+		var home: Vector2 = view.home_pos
+		var home_scale: Vector2 = view.home_scale
 		var half := view.texture.get_size() * home_scale * 0.5
 		var hovered := _card_hit(view, mouse) if view.z_index == 5 else Rect2(home - half, half * 2.0).has_point(mouse)
 		var bob := Vector2(sin(t * 1.4 + idx * 2.1), cos(t * 1.9 + idx * 1.3)) * 4.0
@@ -2502,7 +2502,7 @@ func _resync() -> void:
 	var spawned := 0
 	for entry in layout:
 		shown[entry.card] = true
-		var view: Sprite2D = _card_views.get(entry.card)
+		var view: CardView = _card_views.get(entry.card)
 		var delay := 0.0
 		if view == null:
 			view = _create_view(entry.card)
@@ -2535,7 +2535,7 @@ func _resync() -> void:
 	_update_buttons()
 	_update_reserve_ui()
 	for card in _card_views:
-		var view: Sprite2D = _card_views[card]
+		var view: CardView = _card_views[card]
 		if is_instance_valid(view):
 			_dress(view, card)
 	_prune_orphan_card_views()
@@ -2551,7 +2551,7 @@ func _resync() -> void:
 
 ## Everything a card's look depends on beyond suit/rank. Applied as soon as a view
 ## exists so nothing pops on arrival.
-func _dress(view: Sprite2D, card: CardData) -> void:
+func _dress(view: CardView, card: CardData) -> void:
 	var suit_name: String = CardData.SUIT_NAMES[card.suit]
 	if view.face_up and (view.suit != suit_name or view.rank != card.rank):
 		view.setup(suit_name, card.rank, true) # Forge / Propaganda re-inked it
@@ -2561,7 +2561,7 @@ func _dress(view: Sprite2D, card: CardData) -> void:
 	view.set_sticky(game.stuck.any(func(e): return e.card == card))
 
 
-func _create_view(card: CardData) -> Sprite2D:
+func _create_view(card: CardData) -> CardView:
 	var view := _instance_card()
 	view.setup(CardData.SUIT_NAMES[card.suit], card.rank, true)
 	_dress(view, card)
@@ -2590,9 +2590,9 @@ func _sweep_to_discard(cards: Array[CardData]) -> float:
 	var gather := Vector2(discard_pos.x - 320.0, BOARD_CENTER.y)
 	var sweep := clear_anim * 0.8
 	var edge := 0.09
-	var views: Array[Sprite2D] = []
+	var views: Array[CardView] = []
 	for card in cards:
-		var view: Sprite2D = _card_views.get(card)
+		var view: CardView = _card_views.get(card)
 		if view != null:
 			_card_views.erase(card)
 			views.append(view)
@@ -2634,7 +2634,7 @@ func _sweep_to_discard(cards: Array[CardData]) -> float:
 
 
 func _animate_view_away(card: CardData) -> void:
-	var view: Sprite2D = _card_views.get(card)
+	var view: CardView = _card_views.get(card)
 	if view == null:
 		return # passed through the table without ever rendering
 	_card_views.erase(card)
@@ -2694,7 +2694,7 @@ const GLINT_COLOR := Color(0.85, 0.95, 1.0, 0.9)
 ## A card leaving the game burns where it is, on its own view or a temporary one.
 ## Glass shatters instead, with a burst of glitter and a little jolt.
 func _animate_burn(card: CardData, from_zone: String) -> void:
-	var view: Sprite2D = _card_views.get(card)
+	var view: CardView = _card_views.get(card)
 	if view != null:
 		_card_views.erase(card)
 	else:
@@ -2725,7 +2725,7 @@ func _animate_burn(card: CardData, from_zone: String) -> void:
 ## play, with a gold flash, so it reads as "a special did this".
 func _animate_special_move(card: CardData, from_zone: String, to_zone: String) -> void:
 	var to_near_hand := to_zone == "hand:%d" % _near_seat()
-	var existing: Sprite2D = _card_views.get(card)
+	var existing: CardView = _card_views.get(card)
 
 	if existing != null and not to_near_hand:
 		# headed somewhere it shouldn't show face up: fade it and stop tracking it
@@ -2744,7 +2744,7 @@ func _animate_special_move(card: CardData, from_zone: String, to_zone: String) -
 			back.queue_free())
 		return
 
-	var view: Sprite2D = existing
+	var view: CardView = existing
 	var ephemeral := view == null and not to_near_hand
 	if view == null:
 		view = _instance_card()
@@ -2762,7 +2762,7 @@ func _animate_special_move(card: CardData, from_zone: String, to_zone: String) -
 		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	tween.tween_property(view, "position", _zone_pos(to_zone), special_move_anim)
 	tween.tween_property(view, "scale", target_scale, special_move_anim)
-	view.set_meta("tween", tween)
+	view.motion = tween
 
 	var flash := create_tween()
 	flash.tween_property(view, "modulate", Color(1.6, 1.35, 0.5), special_move_anim * 0.35)
@@ -2806,7 +2806,7 @@ func _sync_back_stack(stack: Array, wanted: int, base: Vector2,
 	while stack.size() > wanted:
 		_fade_out_and_free(stack.pop_back())
 	for i in stack.size():
-		var back: Sprite2D = stack[i]
+		var back: CardView = stack[i]
 		var back_scale := Vector2.ONE * (card_height / maxf(back.texture.get_height(), 1.0))
 		_animate_to(back, base + Vector2(i * 1.6 * lean, -i * 1.9),
 			0.0, back_scale, move_duration, 0.0)
@@ -2871,11 +2871,11 @@ func _update_seat_label(seat: int) -> void:
 
 # ---------------------------------------------------------------- sprite helpers
 
-func _instance_card() -> Sprite2D:
+func _instance_card() -> CardView:
 	return CARD_SCENE.instantiate()
 
 
-func _new_back(pos: Vector2, z: int) -> Sprite2D:
+func _new_back(pos: Vector2, z: int) -> CardView:
 	var back := _instance_card()
 	back.setup("clubs", 6, false)
 	back.position = pos
@@ -2884,7 +2884,7 @@ func _new_back(pos: Vector2, z: int) -> Sprite2D:
 	return back
 
 
-func _animate_to(view: Node2D, pos: Vector2, angle: float,
+func _animate_to(view: CardView, pos: Vector2, angle: float,
 		target_scale: Vector2, duration: float, delay: float) -> void:
 	_stop_tween(view)
 	if view.has_method("set_hover_tilt"):
@@ -2895,21 +2895,21 @@ func _animate_to(view: Node2D, pos: Vector2, angle: float,
 	tween.tween_property(view, "position", pos, duration).set_delay(delay)
 	tween.tween_property(view, "rotation", angle, duration).set_delay(delay)
 	tween.tween_property(view, "scale", target_scale, duration).set_delay(delay)
-	view.set_meta("tween", tween)
+	view.motion = tween
 
 
 ## Fly a played card in a little oversized, slap it down, then hit the table.
-func _animate_land(view: Sprite2D, card: CardData, slot: Dictionary) -> void:
+func _animate_land(view: CardView, card: CardData, slot: Dictionary) -> void:
 	var rest := _fit_scale(view, table_card_height)
 	var fly := play_anim * 0.75
 	_animate_to(view, slot.pos, slot.angle, rest * land_lift, fly, 0.0)
-	var tween: Tween = view.get_meta("tween")
+	var tween: Tween = view.motion
 	tween.chain().tween_property(view, "scale", rest, play_anim - fly) \
 		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	tween.chain().tween_callback(_on_card_landed.bind(card, view))
 
 
-func _on_card_landed(card: CardData, view: Sprite2D) -> void:
+func _on_card_landed(card: CardData, view: CardView) -> void:
 	if _headless or not is_instance_valid(view):
 		return
 	var pair := game.table.filter(func(p): return p.attack == card or p.defense == card)
@@ -2930,7 +2930,7 @@ func _on_card_landed(card: CardData, view: Sprite2D) -> void:
 
 ## Shove a beaten attack card away from what hit it. Kept in its jitter so it stays askew.
 func _knock(card: CardData, from: Vector2) -> void:
-	var view: Sprite2D = _card_views.get(card)
+	var view: CardView = _card_views.get(card)
 	if view == null:
 		return
 	var away := (view.position - from).normalized()
@@ -2941,7 +2941,7 @@ func _knock(card: CardData, from: Vector2) -> void:
 
 
 ## Bump a nearby table card out and let it settle back.
-func _jostle(view: Sprite2D, from: Vector2) -> void:
+func _jostle(view: CardView, from: Vector2) -> void:
 	if not is_instance_valid(view) or _is_tweening(view) or _hand_slots.any(func(s): return s.view == view):
 		return
 	var offset := view.position - from
@@ -2953,33 +2953,28 @@ func _jostle(view: Sprite2D, from: Vector2) -> void:
 	var tween := create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	tween.tween_property(view, "position", home + push, 0.05)
 	tween.tween_property(view, "position", home, 0.22)
-	view.set_meta("tween", tween)
+	view.motion = tween
 
 
 ## Bend the card and back to flat over its flight, peaking early.
-func _flex_in_flight(view: Node2D, duration: float) -> void:
+func _flex_in_flight(view: CardView, duration: float) -> void:
 	if deal_bend == 0.0:
 		return
 	view.create_tween().tween_method(
 		func(t: float): view.set_bend(sin(PI * sqrt(t)) * deal_bend), 0.0, 1.0, duration)
 
 
-func _is_tweening(view: Node2D) -> bool:
-	if not view.has_meta("tween"):
-		return false
-	var tween = view.get_meta("tween")
-	return is_instance_valid(tween) and tween.is_running()
+func _is_tweening(view: CardView) -> bool:
+	return view.motion != null and view.motion.is_running()
 
 
-func _stop_tween(view: Node2D) -> void:
-	if view.has_meta("tween"):
-		var tween = view.get_meta("tween")
-		if is_instance_valid(tween):
-			tween.kill()
-		view.remove_meta("tween")
+func _stop_tween(view: CardView) -> void:
+	if view.motion != null:
+		view.motion.kill()
+		view.motion = null
 
 
-func _fade_out_and_free(node: Node2D) -> void:
+func _fade_out_and_free(node: CardView) -> void:
 	_stop_tween(node)
 	_ephemeral_views[node] = true # already untracked by the caller, keep it off the orphan sweep
 	var tween := create_tween().set_parallel(true)
@@ -3001,12 +2996,12 @@ func _rebuild_input_targets() -> void:
 	var hand: Array = _display_hand(human_seat)
 	if not _awaiting_ack: # our move landed or was refused, nothing stays held
 		for held_view in _card_views.values():
-			if is_instance_valid(held_view) and held_view.has_meta("held"):
-				held_view.remove_meta("held")
+			if is_instance_valid(held_view) and held_view.held:
+				held_view.held = false
 	var playable := _playable_cards()
 	for i in hand.size():
 		var card: CardData = hand[i]
-		var view: Sprite2D = _card_views.get(card)
+		var view: CardView = _card_views.get(card)
 		if view == null:
 			continue
 		var can_play: bool = playable.has(card)
@@ -3024,7 +3019,7 @@ func _rebuild_input_targets() -> void:
 
 	for i in game.table.size():
 		if game.table[i].defense == null:
-			var view: Sprite2D = _card_views.get(game.table[i].attack)
+			var view: CardView = _card_views.get(game.table[i].attack)
 			if view != null:
 				_open_attack_views.append({view = view, table_index = i})
 
@@ -3119,7 +3114,7 @@ func _update_reserve_ui() -> void:
 
 
 ## Rebuild the overlay's cards each call (at most 4). Each card gets an invisible
-## click target on top, since Sprite2D has no click signal.
+## click target on top, since sprites have no click signal.
 func _rebuild_draft_cards(actions: Array, placed: Array = []) -> void:
 	var shown: Array = actions.map(func(a): return a.card) + placed
 	if shown == _draft_card_views.keys():
@@ -3142,8 +3137,8 @@ func _rebuild_draft_cards(actions: Array, placed: Array = []) -> void:
 		_dress(view, card)
 		view.scale = Vector2.ONE * (DRAFT_CARD_HEIGHT / maxf(view.texture.get_height(), 1.0))
 		view.position = center
-		view.set_meta("home_pos", center)
-		view.set_meta("home_scale", view.scale)
+		view.home_pos = center
+		view.home_scale = view.scale
 		_draft_overlay.add_child(view)
 		_draft_card_views[card] = view
 
@@ -3167,8 +3162,8 @@ func _rebuild_draft_cards(actions: Array, placed: Array = []) -> void:
 		_dress(view, card)
 		view.scale = Vector2.ONE * (130.0 / maxf(view.texture.get_height(), 1.0))
 		view.position = Vector2(960.0 - (placed.size() - 1) * 55.0 + i * 110.0, 900)
-		view.set_meta("home_pos", view.position)
-		view.set_meta("home_scale", view.scale)
+		view.home_pos = view.position
+		view.home_scale = view.scale
 		_draft_overlay.add_child(view)
 		_draft_card_views[card] = view
 		var num := Label.new()

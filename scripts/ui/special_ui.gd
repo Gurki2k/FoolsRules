@@ -229,12 +229,12 @@ func _ink_text(text: String, size: int) -> Label:
 	return label
 
 
-## A card sprite centred in a Control, since Sprite2D doesn't do layout.
+## A card sprite centred in a Control, since sprites don't do layout.
 func _card_slot(card: CardData, height: float) -> Control:
 	var slot := Control.new()
 	slot.custom_minimum_size = Vector2(height * 500.0 / 726.0, height)
 	slot.mouse_filter = MOUSE_FILTER_IGNORE
-	var view: Sprite2D = g._instance_card()
+	var view: CardView = g._instance_card()
 	view.setup(CardData.SUIT_NAMES[card.suit], card.rank, true)
 	g._dress(view, card)
 	view.scale = Vector2.ONE * (height / maxf(view.texture.get_height(), 1.0))
