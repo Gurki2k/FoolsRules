@@ -1,89 +1,108 @@
-# Fool's Rules
+# Fools Rules
 
-**Durak, the old Russian card game, but the deck has started fighting back.**
+Durak, the old Russian card game, except the deck fights back.
 
-Fool's Rules is Durak with a mean streak. The base game is simple: get rid of all your cards, and don't be the last one holding any. The last player left with cards is the *durak*, the fool. On top of that we've thrown in 33 special cards that bend the rules, plus a Joker, curses hidden in the deck, and hazards that set cards on fire or freeze them solid. It's at its best with a few friends around the table, all trying to make sure somebody else ends up the fool.
+## Why make this?
 
-It all happens on a worn green felt table on a flickering old TV, in a Soviet post-apocalyptic setting. Every visual in the game is made with code and shaders, with no AI-generated art, and all the sound and music is recorded and made by hand.
+I decided to make a game on one of my favourite childhood card games, Durak (Duraks back home). Of course like any modern game, it HAS to have a twist.
 
 ![The main menu](docs/screenshots/menu.jpg)
 
+## What it is
+
+The base game is simple. Get rid of all your cards and don't be the last one holding any, because whoever's left with cards is the durak, the fool. On top of that there's 32 special cards that mess with the rules, a Joker, curses hidden in the deck and hazards that burn, freeze or shatter cards. It's best with a few friends around the table, everyone trying to make sure somebody else ends up the fool.
+
+It all plays out on a worn green felt table on an old flickering TV, somewhere Soviet and post-apocalyptic. Every visual is made with code and shaders, no AI art, and all the sound and music is homemade.
+
 ## What's in it
 
-- **Classic Durak at its core.** Attack, defend, throw in matching ranks, pick up the pile when you can't hold. Play against 1 to 5 bots (the table goes bigger, but it's tuned for up to 6 players).
-- **33 special cards in six families:**
-  - **Refills** change how many cards get drawn, and who draws first.
-  - **Attack Rules** bend how big an attack can get, and how you can give up or pass.
-  - **Redirect** changes who has to defend.
-  - **Tricks** let you cheat a little: peek, rig the deck, swap or steal.
-  - **Curses** are bad cards hidden in the deck. Get rid of them fast.
-  - **Hazards** are fire, fallout and frost. They burn, poison or freeze the cards themselves.
-- **The Joker.** Beats anything in defence and stops anyone throwing in more cards. One per game. Just don't get stuck holding it last.
-- **A draft.** Every so often the table pauses and everyone picks a special card for their reserve, a little shelf of cards that feeds into your next refills.
-- **The Card Archive.** A binder with every card in the game. Flip through it and have a close look at each one.
-- **Multiplayer over Steam**, with lobbies and invite codes. If someone drops out, a bot keeps their seat warm until they rejoin.
-- **Android version** (single-player). Hold your finger on a card to read it.
+- Classic Durak underneath. Attack, defend, throw in matching ranks, pick up the pile when you can't hold it. Play against 1 to 5 bots, or friends over Steam.
+- Special cards in six families:
+  - Refills change how many cards get drawn and who draws first.
+  - Attack rules mess with how big an attack can get and how you can pass it on.
+  - Redirect changes who has to defend.
+  - Tricks let you cheat a bit, peek at hands, rig the deck, swap or steal.
+  - Curses are bad cards hidden in the deck, get rid of them fast.
+  - Hazards burn, irradiate, freeze or shatter the cards themselves.
+- The Joker beats anything in defence and stops anyone throwing in more. One per game, just don't get stuck holding it last.
+- Two drafts a game, one at the deal and one once half the talon's gone. Everyone picks 3 specials for their reserve, with one reroll per draft. The reserve is a little shelf of cards that feeds into your next refills.
+- The card archive, a binder with every card in the game. Pull any card out for a close look, and fling it around if you feel like it.
+- Multiplayer over Steam with lobbies and invite codes. If someone drops out a bot keeps their seat until they're back.
+- An Android version, singleplayer only. Hold your finger on a card to read it.
 
 ## Screenshots
 
-![Mid-game, trumps beating attacks](docs/screenshots/gameplay_1.jpg)
+![Mid-game, copper trumps beating the attacks](docs/screenshots/gameplay_1.jpg)
 
-![Your turn to attack, with the Joker in hand](docs/screenshots/gameplay_0.jpg)
+![Palm in play, picking who to swap a card with](docs/screenshots/gameplay_0.jpg)
 
-![The Card Archive, special cards](docs/screenshots/archive_specials.jpg)
+![The opening draft, pick 1 of 3](docs/screenshots/draft.jpg)
 
-![A close look at Flame Hazard](docs/screenshots/archive_closeup.jpg)
+![The card archive, special cards](docs/screenshots/archive_specials.jpg)
 
-![The Card Archive, the full deck](docs/screenshots/archive_deck.jpg)
+![A close look at Glass](docs/screenshots/archive_closeup.jpg)
+
+![The card archive, the full deck](docs/screenshots/archive_deck.jpg)
 
 ## How to play
 
-If you've never played Durak, here's the short version:
+Never played Durak? Here's the short version.
 
-1. Everyone gets 6 cards. One suit is the **trump**, shown under the deck.
-2. The attacker lays down a card. The defender has to beat it with a higher card of the same suit, or with any trump.
-3. Other players can **throw in** more cards, as long as their rank is already on the table.
-4. If the defender beats everything, the cards are discarded and the defender attacks next. If they can't, they **take** the whole pile into their hand.
-5. Everyone refills to 6 from the deck. When the deck runs out, whoever empties their hand first is safe. The last one holding cards is the fool.
+1. Everyone gets 6 cards. One suit is trump, it's the card turned up under the deck.
+2. The attacker lays a card down. The defender has to beat it with a higher card of the same suit, or any trump.
+3. Other players can throw in more cards, as long as that rank is already on the table.
+4. If the defender beats everything, the cards get discarded and the defender attacks next. If they can't, they take the whole pile into their hand.
+5. Everyone refills to 6 from the deck. Once the deck's empty, whoever runs out of cards first is safe, and the last one still holding cards is the fool.
 
-In the game, drag a card onto the table to attack, or onto an attack to beat it. Hover over any special card (or long-press on a phone) to see what it does. If a card in your hand can't be played, it's faded out, and hovering it tells you why.
+In the game you drag a card onto the table to attack, or onto an attack to beat it. Hover any special card (or long-press on a phone) to see what it does and when it kicks in. Cards you can't play right now are faded out, and hovering one tells you why.
 
 ## Running it from source
 
-You'll need **[Godot 4.7.2](https://godotengine.org/)**.
+You'll need [Godot 4.7.2](https://godotengine.org/). Clone the repo, open `project.godot` and hit play.
 
-1. Clone the repo.
-2. Open `project.godot` in Godot.
-3. Hit Play.
-
-Single-player works out of the box. Multiplayer needs Steam running in the background (it uses the [GodotSteam](https://godotsteam.com/) extension in `addons/`). Without Steam, the Multiplayer button is just greyed out.
+Singleplayer works straight away. Multiplayer needs Steam running in the background, it uses the [GodotSteam](https://godotsteam.com/) extension in `addons/`. Without Steam the multiplayer button is just greyed out.
 
 ### Android
 
-There's an `Android` export preset. You'll need the Android SDK and Godot's Android export templates installed. Then plug in a phone with USB debugging on and use the Android deploy button in the top right of the editor. The phone build is single-player only.
+There's an `Android` export preset. You need the Android SDK and Godot's Android export templates installed, then plug in a phone with USB debugging on and use the Android deploy button in the top right of the editor.
 
 ### Tests
 
-The rules engine has a fuzz test that plays thousands of random games and checks nothing breaks along the way:
+The rules engine has a fuzz test that plays 3000 random games and checks nothing breaks along the way.
 
 ```
 godot --headless --script res://scripts/tests/test_durak.gd
+```
+
+Multiplayer has a fake Steam so lobbies can be tested without real accounts. These run a host and a couple of guests headless through a full game, a dropout and rejoin, the host leaving, a kick and a deliberate desync.
+
+```
+bash scripts/tests/lobby_scenarios.sh full   # or guest_drop, rejoin, host_leaves, kick, drift
+bash scripts/tests/lobby_stress.sh 4         # 6 players piling into a lobby, 4 rounds
 ```
 
 ## Project layout
 
 | Folder | What's in it |
 | --- | --- |
-| `scripts/core` | The rules engine, special card definitions and effects, and the bots. No UI code. |
-| `scripts/ui` | The table, menu, Card Archive and card visuals. |
-| `scripts/autoload` | Always-on stuff: Steam, networking, music and sound, the CRT effect, settings. |
-| `shaders` | Card wear, the CRT, dither, worn panels and the rest of the look. |
-| `scenes`, `themes`, `assets` | Scenes, the UI theme, and card art, fonts and audio. |
+| `scripts/core` | The rules engine, special card definitions and effects, the bots. No UI code. |
+| `scripts/ui` | The table (`board.gd` plus its parts for pre-game, netcode, input and the HUD), the menu, the card archive and the card visuals. |
+| `scripts/autoload` | Always-on stuff, Steam, networking, music and sound, the CRT effect, settings. |
+| `shaders` | Card wear, metal and glass, the CRT, dither, worn panels and the rest of the look. |
+| `scenes`, `themes`, `assets` | Scenes, the UI theme, card art, fonts and audio. |
 
 ## Sound and music
 
-Every sound and every bit of music in the game is homemade. The sound effects were recorded on a mic (yes, the card shuffles and the pen clicks are real), and the music was made in FL Studio.
+Every sound and every bit of music is homemade. The sound effects were recorded on a mic, yes the card shuffles and pen clicks are real, and the music was made in FL Studio.
+
+## How was it made?
+
+The art direction takes its main inspiration from games like Stalker and the Metro series, a grimy, dirty, post-apocalyptic Soviet setting. The music leans into that too. The main theme is heavily inspired by Dark is the Night by Vladimir Agatov. I was only trying to recreate it in FL Studio to practise my music skills, but once I put my own spin on it, it ended up as the main theme.
+
+The code is written so everything is done programmatically and modularly (took a few rewrites tbh), with functions reusable and multi-purpose where it makes sense. A lot of it was written with Claude, with me designing the game, directing what gets built and making the calls on how it should look, feel and play. Claude also helped with rewrites, optimisation and testing, and where it was quicker to just fix something myself than to prompt for it, I edited the generated code by hand. I'm also putting together lesson docs that walk through every part of the code, which are turning into a video series on how the game was made.
+
+Every asset you see or hear is either made by hand (all the audio), built with shaders (the cards are heavily shader based), or a 3D model, some made by me and some free assets (mostly in the main menu).
 
 ## Status
 
-Still in active development. Things will change, break, and get rebalanced.
+Still in active development, expect things to change and get rebalanced.
