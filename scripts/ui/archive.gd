@@ -22,7 +22,17 @@ var _hovered: Control
 var _pages: Array[Control] = []
 var _closeup: Control
 var _closeup_view: Sprite2D
+var _pulled: Sprite2D # the binder card being viewed, hidden till the close-up shuts
+var _closeup_tween: Tween # while running, it owns the close-up card
+var _drag_offset = null # grab point on the close-up card, null = not dragging
+var _drag_spin := 0.0 # swing speed of the held card
+const DRAG_SCALE := 0.7 # held card shrinks to this, easier to toss around
+const CLOSEUP_POS := Vector2(560, 545)
+const PULL_TIME := 0.22
+const RETURN_TIME := 0.16
 
+
+const PAPER_SCROLL := 1.0
 
 func _ready() -> void:
 	Dither.layer = Dither.MENU_LAYER # UI above the dither, like the menu
@@ -53,7 +63,7 @@ func _ready() -> void:
 	add_child(cover)
 	var paper := Panel.new()
 	paper.theme_type_variation = &"BinderPage"
-	paper.material = CardInfo.paper_material()
+	paper.material = CardInfo.paper_material().duplicate() # own copy, its grime scrolls
 	paper.position = Vector2(118, 214)
 	paper.size = Vector2(1712, 794)
 	add_child(paper)
@@ -69,6 +79,9 @@ func _ready() -> void:
 	scroll.size = Vector2(1640, 770)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	add_child(scroll)
+	# the page scrolls with the cards. Below 1.0 = parallax
+	scroll.get_v_scroll_bar().value_changed.connect(func(v: float):
+		paper.material.set_shader_parameter("scroll", Vector2(0.0, v * PAPER_SCROLL)))
 	var stack := VBoxContainer.new()
 	stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(stack)
@@ -133,7 +146,7 @@ func _build_specials_page() -> Control:
 		blurb.theme_type_variation = &"TooltipBody" # dark ink on paper
 		blurb.text = SpecialCards.FAMILY_INFO[family][1]
 		blurb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		blurb.custom_minimum_size = Vector2(maxf(ids.size() * (CELL.x + 6.0), 380.0), 0)
+		blurb.custom_minimum_size = Vector2(maxf(cards.columns * (CELL.x + 6.0), 380.0), 0) # as wide as the grid, never wider
 		group.add_child(blurb)
 		page.add_child(group)
 	return page
@@ -211,7 +224,7 @@ func _cell(spec: Dictionary) -> Control:
 			_hovered = null)
 	cell.gui_input.connect(func(e: InputEvent):
 		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
-			_open_closeup(spec))
+			_open_closeup(spec, view))
 	_cells.append({cell = cell, view = view})
 	return cell
 
@@ -230,8 +243,11 @@ func _make_card(spec: Dictionary, height: float) -> Sprite2D:
 
 # ---------------------------------------------------------------- close-up
 
-func _open_closeup(spec: Dictionary) -> void:
-	_close_closeup()
+## `source` is the binder card, its sleeve sits empty meanwhile.
+func _open_closeup(spec: Dictionary, source: Sprite2D) -> void:
+	_close_closeup(false)
+	_pulled = source
+	_pulled.visible = false
 	Sfx.fan(-6.0)
 	_hovered = null
 	_closeup = Control.new()
@@ -241,13 +257,22 @@ func _open_closeup(spec: Dictionary) -> void:
 	dim.color = Color(0, 0, 0, 0.62)
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	dim.gui_input.connect(func(e: InputEvent):
-		if e is InputEventMouseButton and e.pressed:
-			_close_closeup())
+		if not (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT):
+			return
+		if e.pressed and _over_closeup_card():
+			_drag_offset = _mouse() - _closeup_view.position
+			_drag_spin = 0.0
+			_closeup.move_child(_closeup_view, -1) # over the info panel while held
+			Sfx.hover()
+		elif e.pressed:
+			_close_closeup()
+		elif _drag_offset != null:
+			_drop_closeup_card())
 	_closeup.add_child(dim)
 
 	_closeup_view = _make_card(spec, CLOSEUP_HEIGHT)
-	_closeup_view.position = Vector2(560, 545)
 	_closeup.add_child(_closeup_view)
+	_pull_out(_closeup_view, source, dim)
 
 	var info := VBoxContainer.new()
 	info.add_theme_constant_override("separation", 18)
@@ -271,11 +296,94 @@ func _open_closeup(spec: Dictionary) -> void:
 	info.add_child(hint)
 
 
-func _close_closeup() -> void:
-	if _closeup != null:
-		_closeup.queue_free()
-		_closeup = null
-		_closeup_view = null
+## Snap the close-up card out of its sleeve: start on the binder card, overshoot into place.
+func _pull_out(view: Sprite2D, source: Sprite2D, dim: ColorRect) -> void:
+	var rest: Vector2 = view.get_meta("home_scale")
+	view.global_position = source.global_position
+	view.rotation = source.global_rotation
+	view.scale = source.global_scale
+	var t := create_tween().set_parallel().set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	t.tween_property(view, "position", CLOSEUP_POS, PULL_TIME)
+	t.tween_property(view, "rotation", 0.0, PULL_TIME)
+	t.tween_property(view, "scale", rest, PULL_TIME)
+	t.tween_property(dim, "modulate:a", 1.0, PULL_TIME * 0.6).from(0.0)
+	_closeup_tween = t
+
+
+func _over_closeup_card() -> bool:
+	var view := _closeup_view
+	var half: Vector2 = (view.texture.get_size() - Vector2.ONE * 2.0 * view.PAD) * view.scale * 0.5
+	return Rect2(view.position - half, half * 2.0).has_point(_mouse())
+
+
+## Let go of a dragged close-up card: it springs home.
+func _drop_closeup_card() -> void:
+	_drag_offset = null
+	var view := _closeup_view
+	Sfx.deal(-4.0)
+	var t := create_tween().set_parallel().set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	t.tween_property(view, "position", CLOSEUP_POS, 0.3)
+	t.tween_property(view, "rotation", 0.0, 0.3)
+	t.tween_property(view, "scale", view.get_meta("home_scale"), 0.3)
+	_closeup_tween = t
+
+
+## Held close-up card: trails the cursor and leans into the motion.
+## Swing is a spring on rotation, so a quick flick rocks the card and it wobbles to rest.
+func _drag_closeup_card(view: Sprite2D) -> void:
+	var before := view.position
+	view.position = view.position.lerp(_mouse() - _drag_offset * DRAG_SCALE, 0.6)
+	var vel := view.position - before
+	var swing := clampf(vel.x * 0.015, -0.7, 0.7)
+	_drag_spin = (_drag_spin + (swing - view.rotation) * 0.35) * 0.75
+	view.rotation += _drag_spin
+	view.scale = view.scale.lerp(view.get_meta("home_scale") * DRAG_SCALE, 0.3)
+	view.set_hover_tilt(clampf(-vel.y * 0.02, -0.6, 0.6), clampf(vel.x * 0.02, -0.6, 0.6), 0.5)
+	view.set_lifted(true, 0.25)
+
+
+## Mouse in screen space, through the CRT warp.
+func _mouse() -> Vector2:
+	return CRT.warp(get_global_mouse_position())
+
+
+## Slide the card back into its sleeve, unless `animate` is off.
+func _close_closeup(animate := true) -> void:
+	_drag_offset = null
+	var box := _closeup
+	var view := _closeup_view
+	var source := _pulled
+	_closeup = null
+	_closeup_view = null
+	_pulled = null
+	if box == null:
+		return
+	if not animate or not is_instance_valid(source):
+		box.queue_free()
+		if is_instance_valid(source):
+			source.visible = true
+		return
+	var t := create_tween().set_parallel().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	for child in box.get_children():
+		if child != view:
+			t.tween_property(child, "modulate:a", 0.0, RETURN_TIME)
+	t.tween_property(view, "global_position", source.global_position, RETURN_TIME)
+	t.tween_property(view, "rotation", source.global_rotation, RETURN_TIME)
+	t.tween_property(view, "scale", source.get_meta("home_scale"), RETURN_TIME)
+	t.chain().tween_callback(func():
+		box.queue_free()
+		if source != _pulled: # not reopened meanwhile
+			source.visible = true
+			_land_in_sleeve(source))
+
+
+## The thunk back into the binder: lands a bit big and settles, with a puff of dust.
+func _land_in_sleeve(view: Sprite2D) -> void:
+	Sfx.deal(2.0)
+	view.scale = view.get_meta("home_scale") * 1.12 # hover_follow eases it back down
+	var size: Vector2 = view.texture.get_size() * view.get_meta("home_scale") * 0.8
+	var puff := ImpactFx.dust(view.get_parent(), view.position, view.rotation, size, 0, 14)
+	view.get_parent().move_child(puff, view.get_index()) # under the card
 
 
 func _card_title(spec: Dictionary) -> String:
@@ -298,7 +406,7 @@ func _plain_text(spec: Dictionary) -> String:
 # ---------------------------------------------------------------- input / hover
 
 func _process(_delta: float) -> void:
-	var mouse := CRT.warp(get_global_mouse_position())
+	var mouse := _mouse()
 	for c in _cells:
 		var cell: Control = c.cell
 		if not cell.is_visible_in_tree():
@@ -308,8 +416,10 @@ func _process(_delta: float) -> void:
 		var local_mouse: Vector2 = cell.get_global_transform().affine_inverse() * mouse
 		view.hover_follow(local_mouse, hovered, view.get_meta("home_pos"), view.get_meta("home_scale"), 0.25, 1.15, 14.0, 14.0)
 		view.z_index = 5 if hovered else 0
-	if _closeup_view != null:
-		_closeup_view.hover_follow(mouse, true, Vector2(560, 545), _closeup_view.get_meta("home_scale"),
+	if _closeup_view != null and _drag_offset != null:
+		_drag_closeup_card(_closeup_view)
+	elif _closeup_view != null and not (_closeup_tween and _closeup_tween.is_running()):
+		_closeup_view.hover_follow(mouse, true, CLOSEUP_POS, _closeup_view.get_meta("home_scale"),
 			0.15, 1.0, 0.0, 10.0)
 
 

@@ -15,7 +15,26 @@ static func boxes(id: StringName, big := false) -> Array[Control]:
 		out.append(box(names[-1], def.defense.note, &"TooltipDefense", big, when_text(def.defense, "defense")))
 	else:
 		out.append(box(def.name, def.note, &"TooltipCard", big, when_text(def, "")))
+	_add_tier_mark(out[0], SpecialCards.tier_of(id), big)
 	return out
+
+
+## Pins the tier mark at the end of a box's title row.
+static func _add_tier_mark(panel: PanelContainer, tier: int, big: bool) -> void:
+	if tier == 0:
+		return
+	var head: Label = panel.get_child(0).get_child(0)
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 10)
+	head.replace_by(row)
+	row.add_child(head)
+	var mark := TierMark.new()
+	mark.tier = tier
+	mark.tilt = randf_range(-0.25, 0.25) # stamped by hand, never quite straight
+	mark.custom_minimum_size = Vector2.ONE * (36.0 if big else 25.0)
+	mark.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(mark)
 
 
 ## When the effect kicks in, from the trigger or the card's own `when`.
@@ -107,3 +126,40 @@ static func keyword_colour(word: String) -> Color:
 	if family == SpecialCards.Family.JOKER:
 		return Color(0.62, 0.45, 0.05)
 	return (SpecialCards.FAMILY_COLORS[family] as Color).darkened(0.25)
+
+
+## Tier stamp: circle, triangle, diamond, star. More corners = stronger card.
+## Inked like the game's other rubber stamps: outline, smaller solid core, worn.
+class TierMark extends Control:
+	const CORNERS := {4: 32, 3: 3, 2: 4, 1: 5} # a circle is just a many-cornered ring
+	static var _ink: ShaderMaterial
+	var tier := 4
+	var tilt := 0.0
+
+	func _ready() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		if _ink == null:
+			_ink = ShaderMaterial.new()
+			_ink.shader = preload("res://shaders/stamp_ink.gdshader")
+			_ink.set_shader_parameter("erode", 0.12)
+		material = _ink
+
+	func _draw() -> void:
+		var r := minf(size.x, size.y) * 0.5 - 1.0
+		var ink: Color = SpecialCards.TIER_COLORS[tier]
+		draw_set_transform(size * 0.5, tilt)
+		var outline := _shape(r)
+		outline.append(outline[0])
+		draw_polyline(outline, ink, maxf(r * 0.1, 1.2), true)
+		draw_colored_polygon(_shape(r * 0.62), ink)
+
+	## The tier's outline at radius `r`, first corner straight up. Stars dip between points.
+	func _shape(r: float) -> PackedVector2Array:
+		var corners: int = CORNERS[tier]
+		var radii := [r, r * 0.5] if tier == 1 else [r]
+		var out := PackedVector2Array()
+		var steps := corners * radii.size()
+		for i in steps:
+			var a := -PI * 0.5 + TAU * i / steps
+			out.append(Vector2(cos(a), sin(a)) * radii[i % radii.size()])
+		return out

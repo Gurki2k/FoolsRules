@@ -8,16 +8,7 @@ const PAPER := Color(0.88, 0.83, 0.7)
 const DOSSIER_CARD_HEIGHT := 190.0
 const CHIP_HEIGHT := 78.0
 const SEALED_SECONDS := 2.4
-const STAMP_SHADER := "shader_type canvas_item;
-uniform float erode = 0.22;
-float h(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
-float n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-	return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + 1.0), f.x), f.y); }
-void fragment() {
-	vec2 p = FRAGCOORD.xy;
-	float wear = n(p * 0.08) * 0.6 + n(p * 0.5) * 0.4; // blotchy patches + fine grain
-	COLOR.a *= smoothstep(erode, erode + 0.2, wear) * 0.9;
-}"
+const STAMP_SHADER := preload("res://shaders/stamp_ink.gdshader")
 
 var g # game.gd
 var _ink_heavy: ShaderMaterial
@@ -40,8 +31,7 @@ func _init(game_ui) -> void:
 
 func _ink_material(erode: float) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
-	mat.shader = Shader.new()
-	mat.shader.code = STAMP_SHADER
+	mat.shader = STAMP_SHADER
 	mat.set_shader_parameter("erode", erode)
 	return mat
 
@@ -78,8 +68,8 @@ func ink_box(text: String, font_size: int, border: int, double := true, paper :=
 	return box
 
 
-## Slams a stamp down with a thunk.
-func slam(box: Control) -> void:
+## Slams a stamp down with a thunk. Chain onto the returned tween to act on impact.
+func slam(box: Control) -> Tween:
 	box.size = box.get_combined_minimum_size()
 	box.pivot_offset = box.size * 0.5
 	box.scale = Vector2.ONE * 1.6
@@ -88,6 +78,7 @@ func slam(box: Control) -> void:
 	t.tween_property(box, "scale", Vector2.ONE, 0.13)
 	t.tween_property(box, "modulate:a", 1.0, 0.1)
 	t.chain().tween_callback(Sfx.stamp)
+	return t
 
 
 # ---------------------------------------------------------------- dossier

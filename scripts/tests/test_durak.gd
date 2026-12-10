@@ -16,14 +16,14 @@ static var _draft_pick_seen := 0
 static var _reserve_draw_seen := 0
 
 ## while_held specials seen in a hand
-const WHILE_HELD_IDS: Array[StringName] = [&"light", &"millstone", &"deadweight", &"muzzle"]
+const WHILE_HELD_IDS: Array[StringName] = [&"millstone", &"deadweight", &"muzzle"]
 static var _while_held_seen := {}
 
 ## Event specials that logged something (logs start with the card name).
 const EVENT_KEYWORDS := ["Sift", "Barbed", "Cull", "Greedy", "Last", "Holdout", "Tithe",
 	"Rebound", "Singleout", "Scramble", "Turnabout", "Palm", "Forge", "Stack",
 	"Requisition", "Samizdat", "Solidarity", "Black Market", "Ration Card", "Denunciation",
-	"Propaganda", "Iron Curtain", "Flame Hazard", "Fallout", "Frostbite", "Purge", "Joker",
+	"Propaganda", "Iron Curtain", "Flame Hazard", "Fallout", "Frostbite", "Purge", "Joker", "Glass",
 	"Spilt Samogon sticks", "Spilt Samogon comes"]
 static var _event_seen := {}
 

@@ -49,10 +49,10 @@ theme/custom="res://themes/game_theme.tres"
 
 rendering_device/driver.windows="d3d12"
 renderer/rendering_method="gl_compatibility"
-shader_compiler/shader_cache/enabled.windows=false
-shader_compiler/shader_cache/enabled.linuxbsd=false
 textures/vram_compression/import_etc2_astc=true
 anti_aliasing/quality/msaa_2d=3
 anti_aliasing/quality/msaa_3d=3
 anti_aliasing/quality/screen_space_aa=2
 anti_aliasing/quality/use_taa=true
+shader_compiler/shader_cache/enabled.windows=false
+shader_compiler/shader_cache/enabled.linuxbsd=false

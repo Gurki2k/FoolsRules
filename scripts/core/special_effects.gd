@@ -102,6 +102,9 @@ func handle(id: StringName, card: CardData, trigger: int, game, ctx: Dictionary)
 		&"fallout":
 			if trigger == DurakGame.Trigger.ON_PICKUP:
 				_fallout(game, card, ctx)
+		&"glass":
+			if trigger in [DurakGame.Trigger.ON_DEFENSE_SUCCESS, DurakGame.Trigger.ON_PICKUP]:
+				_glass(game, card, ctx)
 		&"frostbite":
 			if trigger == DurakGame.Trigger.ON_THROW_IN:
 				_frostbite(game)
@@ -113,11 +116,8 @@ func handle(id: StringName, card: CardData, trigger: int, game, ctx: Dictionary)
 
 
 func refill_target(seat: int, game, base: int) -> int:
-	# Light and Millstone are while_held. If both are held, Millstone wins.
+	# Millstone is while_held
 	var target := base
-	for c in game.hands[seat]:
-		if c.special == &"light":
-			target = 5
 	for c in game.hands[seat]:
 		if c.special == &"millstone":
 			target = 7
@@ -556,6 +556,17 @@ func _fallout(game, card: CardData, ctx: Dictionary) -> void:
 		game.set_status(c, &"irradiated", 2)
 	game.effect_log.append("Fallout irradiates %d of P%d's cards for two attacks. They can't defend" % [
 		mini(count, pool.size()), ctx.seat])
+
+
+## Glass: shatters whenever it leaves the table. Whoever played it refills one fewer.
+func _glass(game, card: CardData, ctx: Dictionary) -> void:
+	var owner: int = ctx.defender # a defence card can only be the defender's
+	for pair in ctx.pairs:
+		if pair.attack == card:
+			owner = pair.thrower
+	game.burn(card)
+	game._glass_short[owner] = game._glass_short.get(owner, 0) + 1
+	game.effect_log.append("Glass shatters. P%d refills one card fewer" % owner)
 
 
 func _frostbite(game) -> void:

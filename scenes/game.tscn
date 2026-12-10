@@ -345,6 +345,15 @@ offset_right = 1920.0
 offset_bottom = 350.0
 horizontal_alignment = 1
 
+[node name="Reroll" type="Button" parent="UI/Root/DraftOverlay" unique_id=700000017]
+layout_mode = 0
+offset_left = 870.0
+offset_top = 820.0
+offset_right = 1050.0
+offset_bottom = 880.0
+focus_mode = 0
+text = "Reroll"
+
 [node name="EndScreen" type="ColorRect" parent="UI/Root" unique_id=1994760652]
 visible = false
 layout_mode = 0

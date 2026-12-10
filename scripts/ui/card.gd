@@ -69,6 +69,7 @@ func set_special(id: StringName) -> void:
 		var is_joker := id == &"joker"
 		var framed := known and not is_joker
 		_fx_material().set_shader_parameter("joker", 1.0 if is_joker else 0.0)
+		_fx_material().set_shader_parameter("glass", 1.0 if id == &"glass" else 0.0)
 		if _framed and not framed:
 			_shed_frame() # a spent special burns its paint off
 		else:
@@ -123,6 +124,10 @@ func set_sticky(on: bool) -> void:
 ## 0..1, how far the card has burned away.
 func set_burn(amount: float) -> void:
 	_fx_material().set_shader_parameter("burn", amount)
+
+
+func set_shatter(amount: float) -> void:
+	_fx_material().set_shader_parameter("shatter", amount)
 
 
 ## Drop shadow, pushed further out while lifted.

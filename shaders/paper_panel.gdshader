@@ -1,6 +1,8 @@
 shader_type canvas_item;
 // Aged paper for tooltip boxes, matching the card paper's grime.
 
+uniform vec2 scroll = vec2(0.0); // slides the grime with scrolled content
+
 varying vec2 local_pos;
 
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -17,7 +19,7 @@ void vertex() {
 }
 
 void fragment() {
-	vec2 p = local_pos;
+	vec2 p = local_pos + scroll;
 	float grime = step(0.62, vnoise(p * 0.02) * 0.7 + vnoise(p * 0.09) * 0.3);
 	float fox = step(0.9, vnoise(p * 0.11)) * step(0.5, vnoise(p * 0.025));
 	COLOR.rgb *= 1.0 - 0.08 * grime;

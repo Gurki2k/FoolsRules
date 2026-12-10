@@ -64,6 +64,12 @@ func fire() -> void:
 	_play(_fire, 0.0, 1.0)
 
 
+## Glass shattering. ponytail: a pitched-up deal click until a real glass sound exists.
+func glass() -> void:
+	_play(_deal, 4.0, 1.9)
+	_play(_click, -2.0, 1.6)
+
+
 func fan(trim_db := 2.0) -> void:
 	_play(_fan, trim_db, 1.0)
 

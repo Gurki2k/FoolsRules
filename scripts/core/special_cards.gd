@@ -25,7 +25,7 @@ const FAMILY_INFO := {
 	Family.SLEIGHT: ["Tricks", "Cheat a little. Peek at hands, rig the deck, swap or steal cards."],
 	Family.PAYLOAD: ["Curses", "Bad cards hidden in the deck. Get rid of them fast."],
 	Family.JOKER: ["The Joker", "Unbeatable in defence. One per game."],
-	Family.HAZARD: ["Hazards", "Fire, fallout and frost. Dangers that burn, poison or freeze the cards themselves."],
+	Family.HAZARD: ["Hazards", "Fire, fallout, frost and glass. Dangers that burn, poison, freeze or shatter the cards themselves."],
 }
 const FAMILY_OUTLINES := {
 	Family.PAYLOAD: Color(0.62, 0.30, 0.12),
@@ -49,10 +49,6 @@ const DEFS := {
 			note = "The defender refills to 7 this round"},
 		defense = {trigger = &"on_defense_success",
 			note = "Discard one card from your hand, face-up"},
-	},
-	&"light": {
-		name = "Light", family = Family.ECONOMY, trigger = &"while_held",
-		rank_hint = 8, note = "You refill to 5, not 6",
 	},
 	&"greedy_last": {
 		name = "Greedy / Last", family = Family.ECONOMY, dual = true, rank_hint = 9,
@@ -161,7 +157,7 @@ const DEFS := {
 	# --- Refills ----
 	&"black_market": {
 		name = "Black Market", family = Family.ECONOMY, trigger = &"on_throw_in",
-		rank_hint = 8, note = "Next refill, pick from the last 5 discards first",
+		rank_hint = 8, note = "Next refill, take 1 of the last 5 discards first",
 	},
 	&"ration_card": {
 		name = "Ration Card", family = Family.ECONOMY, trigger = &"on_throw_in",
@@ -201,6 +197,11 @@ const DEFS := {
 		when = "While it's attacking on the table",
 		rank_hint = 9, note = "Any rank can be thrown in",
 	},
+	&"glass": {
+		name = "Glass", family = Family.HAZARD, trigger = &"on_defense_success",
+		when = "When it leaves the table, beaten or picked up",
+		rank_hint = 8, note = "Shatters, out of the game for good. Whoever played it refills one card fewer",
+	},
 	&"purge": {
 		name = "Purge", family = Family.HAZARD, trigger = &"on_refill",
 		rank_hint = 7, note = "Burn your Curses, cure your frozen and irradiated cards",
@@ -211,6 +212,32 @@ const DEFS := {
 		rank_hint = 6, note = "Everyone discards their best card",
 	},
 }
+
+
+## Power tier, visual only (tooltip mark). 1 = strongest. Joker and Curses have none.
+const TIERS := {
+	1: [&"blackout", &"frostbite", &"riveted_rebound", &"compel_sidestep"],
+	2: [&"overwhelm_bulwark", &"singleout_ricochet", &"propaganda", &"fallout", &"black_market", &"denunciation"],
+	3: [&"barbed_cull", &"iron_curtain", &"stack", &"forge", &"samizdat", &"solidarity", &"tithe", &"purge",
+		&"glass", &"samogon"],
+	4: [&"palm", &"mirror", &"scramble_turnabout", &"greedy_last", &"ration_card", &"flame_hazard", &"sift",
+		&"holdout", &"requisition"],
+}
+## Stamp ink, blue-grey up to rose. Deep enough to read on the cream paper.
+const TIER_COLORS := {
+	1: Color(0.76, 0.32, 0.45),
+	2: Color(0.50, 0.38, 0.70),
+	3: Color(0.30, 0.46, 0.64),
+	4: Color(0.40, 0.46, 0.52),
+}
+
+
+## 0 = untiered.
+static func tier_of(id: StringName) -> int:
+	for tier in TIERS:
+		if id in TIERS[tier]:
+			return tier
+	return 0
 
 
 static func exists(id: StringName) -> bool:

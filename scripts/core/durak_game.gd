@@ -10,14 +10,15 @@ const MIN_RANK := 6 # <=4 players: 36-card deck (6..A)
 const MIN_RANK_BIG := 2 # 5+ players: 2..A, more decks if needed
 const MAX_PLAYERS := 24 # tuned for ~6
 
-const DRAFT_ROUNDS := 6
+const DRAFT_ROUNDS := 6 # picks per game: two sessions of DRAFT_SESSION_PICKS
+const DRAFT_SESSION_PICKS := 3 # at the deal, and again once half the talon is gone
 const RESERVE_CAP := 6 # follows from DRAFT_ROUNDS
 const DRAFT_OFFER_SIZE := 3
 const DRAFT_CATCHUP_SIZE := 4 # the player holding the most cards gets a 4th
 
 ## Draftable specials (boons only, curses are seeded into the talon).
 const DRAFT_POOL: Array[StringName] = [
-	&"overwhelm_bulwark", &"light",
+	&"overwhelm_bulwark", &"glass",
 	&"sift", &"barbed_cull", &"greedy_last",
 	&"holdout", &"tithe",
 	&"compel_sidestep", &"riveted_rebound", &"singleout_ricochet", &"scramble_turnabout",
@@ -30,10 +31,10 @@ const DRAFT_POOL: Array[StringName] = [
 const CURSE_POOL: Array[StringName] = [&"deadweight", &"millstone", &"muzzle"]
 ## Leans defensive, for the catch-up 4th slot.
 const DRAFT_DEFENSIVE_IDS: Array[StringName] = [
-	&"overwhelm_bulwark", &"light", &"barbed_cull", &"sift",
+	&"overwhelm_bulwark", &"barbed_cull", &"sift",
 ]
 ## Dull refill cards: offered at REFILL_WEIGHT odds, and not when the talon is thin.
-const REFILL_IDS: Array[StringName] = [&"light", &"greedy_last", &"barbed_cull", &"ration_card"]
+const REFILL_IDS: Array[StringName] = [&"greedy_last", &"barbed_cull", &"ration_card"]
 const REFILL_WEIGHT := 0.35
 
 enum Phase { ATTACK, DEFEND, TAKING, SPECIAL_CHOICE, GAME_OVER }
@@ -101,11 +102,14 @@ var _refill_from_discard: Dictionary = {} # Black Market
 var _denounced_seat: int = -1 # Denunciation, -1 = none
 var _last_throw_in_special: StringName = &"" # for Samizdat
 var _reserve_drawn_this_round: Dictionary = {} # one reserve draw per round
+var _glass_short: Dictionary = {} # seat -> cards fewer at this round's refill (Glass)
 
 ## Reserve, one array per seat even in vanilla play so nothing needs a null guard.
 var reserves: Array[Array] = [] # <= RESERVE_CAP
 var draft_offers: Array[Array] = [] # [] = none pending
 var draft_picks_used: Array[int] = []
+var draft_session_left: Array[int] = [] # picks left in the current draft
+var draft_reroll_ready: Array[bool] = [] # one reroll per draft
 var reserve_cards_created := 0 # card conservation total grows by this
 
 # Refills are staged so they can pause for a choice (Forge, Black Market).
@@ -115,8 +119,7 @@ var _refill_pending: Array[int] = []
 var last_refill_order: Array[int] = []
 var _pending_attacker: int = -1 # next attacker, once refills finish
 
-## Draft fires once per lap: every drafting seat has led a bout since the last one.
-var _cycle_seen_attackers: Dictionary = {}
+var _midgame_draft_at := -1 # talon size that triggers the second draft, -1 = done
 
 ## SpecialEffects instance, or null for vanilla. Passed to _init() since specials
 ## are part of the deck from the deal.
@@ -145,6 +148,8 @@ func get_legal_actions(seat: int) -> Array[Dictionary]:
 	if _draft_pause_active():
 		for card in draft_offers[seat]:
 			actions.append({type = "draft_pick", player = seat, card = card})
+		if draft_reroll_ready[seat] and not draft_offers[seat].is_empty():
+			actions.append({type = "draft_reroll", player = seat})
 		return actions
 
 	# So does a pending special choice.
@@ -251,6 +256,7 @@ func apply_action(action: Dictionary) -> bool:
 		"take": _apply_take(action.player)
 		"pass": _apply_pass(action.player)
 		"draft_pick": _apply_draft_pick(action.player, action.card)
+		"draft_reroll": _apply_draft_reroll(action.player)
 		"special_choice": _apply_special_choice(action)
 		_: return false
 	return true
@@ -265,6 +271,8 @@ func _build_and_deal() -> void:
 		reserves.append([] as Array[CardData])
 		draft_offers.append([] as Array[CardData])
 		draft_picks_used.append(0)
+		draft_session_left.append(0)
+		draft_reroll_ready.append(false)
 		_turn_order.append(seat)
 
 	# <=4 players: one 36-card deck. 5+: 2..A, stacking decks as needed.
@@ -290,7 +298,8 @@ func _build_and_deal() -> void:
 	attacker = _find_first_attacker()
 	defender = _next_active(attacker)
 	_set_attack_limit()
-	_generate_draft_offers() # round 1's offers fire right away
+	_midgame_draft_at = deck.size() / 2
+	_start_draft() # the opening draft
 
 
 ## 6 per player plus 12.
@@ -324,28 +333,28 @@ func _draft_pause_active() -> bool:
 	return false
 
 
-## Draft once a full lap has passed. See _cycle_seen_attackers.
-func _maybe_generate_draft_offers(current_attacker: int) -> void:
-	_cycle_seen_attackers[current_attacker] = true
+## The second draft, once half the talon is gone.
+func _maybe_start_midgame_draft() -> void:
+	if _midgame_draft_at >= 0 and deck.size() <= _midgame_draft_at:
+		_midgame_draft_at = -1
+		_start_draft()
+
+
+## Every seat still drafting gets DRAFT_SESSION_PICKS offers in a row and a fresh reroll.
+func _start_draft() -> void:
+	if effects == null or deck.is_empty():
+		return
 	for seat in num_players:
 		if is_out[seat] or draft_picks_used[seat] >= DRAFT_ROUNDS:
 			continue
-		if not _cycle_seen_attackers.has(seat):
-			return
-	_cycle_seen_attackers.clear()
-	_generate_draft_offers()
+		draft_session_left[seat] = mini(DRAFT_SESSION_PICKS, DRAFT_ROUNDS - draft_picks_used[seat])
+		draft_reroll_ready[seat] = true
+		_offer_next(seat)
 
 
-## Offer fresh specials to every seat still drafting. Stops once the talon is empty.
-func _generate_draft_offers() -> void:
-	if effects == null or deck.is_empty():
-		return
-	var catchup_seat := _catchup_seat()
-	for seat in num_players:
-		if is_out[seat] or draft_picks_used[seat] >= DRAFT_ROUNDS or not draft_offers[seat].is_empty():
-			continue
-		var size := DRAFT_CATCHUP_SIZE if seat == catchup_seat else DRAFT_OFFER_SIZE
-		draft_offers[seat] = _roll_offer(seat, size)
+func _offer_next(seat: int, exclude: Array = []) -> void:
+	var size := DRAFT_CATCHUP_SIZE if seat == _catchup_seat() else DRAFT_OFFER_SIZE
+	draft_offers[seat] = _roll_offer(seat, size, exclude)
 
 
 ## The seat with the most cards gets a 4th option, but only if someone's actually
@@ -367,10 +376,10 @@ func _catchup_seat() -> int:
 	return -1
 
 
-func _roll_offer(seat: int, size: int) -> Array[CardData]:
+func _roll_offer(seat: int, size: int, exclude: Array = []) -> Array[CardData]:
 	# ponytail: "too thin" = fewer cards than seats, tune if refill cards still feel wasted late
 	var refills_ok := deck.size() >= num_players
-	var pool := DRAFT_POOL.filter(func(id): return refills_ok or id not in REFILL_IDS)
+	var pool := DRAFT_POOL.filter(func(id): return (refills_ok or id not in REFILL_IDS) and id not in exclude)
 	var chosen: Array[StringName] = []
 	for _i in mini(size, DRAFT_OFFER_SIZE):
 		if pool.is_empty():
@@ -674,8 +683,18 @@ func _apply_draft_pick(seat: int, card: CardData) -> void:
 	reserves[seat].append(card)
 	draft_offers[seat] = []
 	draft_picks_used[seat] += 1
+	draft_session_left[seat] -= 1
 	reserve_cards_created += 1
 	effect_log.append("P%d drafts a card into their reserve" % seat) # which one stays secret
+	if draft_session_left[seat] > 0:
+		_offer_next(seat)
+	state_changed.emit()
+
+
+## Swap the current offer for new cards. Spends this draft's one reroll.
+func _apply_draft_reroll(seat: int) -> void:
+	draft_reroll_ready[seat] = false
+	_offer_next(seat, draft_offers[seat].map(func(c): return c.special))
 	state_changed.emit()
 
 
@@ -763,7 +782,7 @@ func _resolve_bout(defender_took: bool) -> void:
 	passed.clear()
 
 	if defender_took:
-		_fire(Trigger.ON_PICKUP, taken, {seat = defender, cards = taken})
+		_fire(Trigger.ON_PICKUP, taken, {seat = defender, cards = taken, defender = defender, pairs = bout_pairs})
 	else:
 		for card in taken:
 			clear_status(card) # discarded cards lose their status
@@ -784,7 +803,7 @@ func _resolve_bout(defender_took: bool) -> void:
 	joker_shut = false
 
 	# Draft before refill, while hand sizes still differ.
-	_maybe_generate_draft_offers(_pending_attacker)
+	_maybe_start_midgame_draft()
 
 	# Refill order: next attacker first, its defender last.
 	var new_defender := _next_active(_pending_attacker)
@@ -821,13 +840,13 @@ func _advance_refill() -> void:
 		var target := _refill_target(seat)
 		var drawn: Array[CardData] = []
 
-		# Black Market: pick from the discard's last 5 first, the talon covers the rest.
+		# Black Market: one card from the discard's last 5 first, the talon covers the rest.
 		if _refill_from_discard.has(seat) and hands[seat].size() < target and not discard.is_empty():
 			_refill_from_discard.erase(seat)
 			_refill_target_override[seat] = target # re-read on resume
 			var n := mini(5, discard.size())
 			_request_special_choice(seat, "black_market", {
-				pool = discard.slice(discard.size() - n), picks = mini(target - hands[seat].size(), n),
+				pool = discard.slice(discard.size() - n), picks = 1,
 				taken = []}, "refill_continue")
 			return
 
@@ -871,6 +890,7 @@ func _finish_new_bout() -> void:
 		return
 
 	_refill_target_override.clear() # one-shot targets last one round
+	_glass_short.clear()
 	_reserve_drawn_this_round.clear()
 	_refill_from_discard.clear()
 
@@ -915,7 +935,10 @@ func _resurface_stuck(lead_seat: int) -> void:
 
 
 ## Move a card out of the game for good, wherever it is.
+## Out of the game for good. Safe to call twice (Glass caught in a Flame Hazard pair).
 func burn(card: CardData) -> void:
+	if card in burned:
+		return
 	for hand in hands:
 		hand.erase(card)
 	discard.erase(card)
@@ -944,6 +967,7 @@ func _update_out() -> void:
 			finish_order.append(seat)
 			# an out seat's offer would block the draft forever
 			draft_offers[seat] = []
+			draft_session_left[seat] = 0
 
 
 func _last_active() -> int:
@@ -974,15 +998,18 @@ func _fire(trigger: int, cards: Array[CardData], ctx: Dictionary) -> void:
 			return
 
 
-## Refill target. Light lowers it, Millstone raises it, a one-shot override wins.
+## Refill target. Millstone raises it, a one-shot override wins, Glass takes one off.
+## Both one-shots are consumed, so a re-read (Black Market) can't apply them twice.
 func _refill_target(seat: int) -> int:
+	var target := HAND_SIZE
 	if _refill_target_override.has(seat):
-		var target: int = _refill_target_override[seat]
+		target = _refill_target_override[seat]
 		_refill_target_override.erase(seat)
-		return target
-	if effects == null:
-		return HAND_SIZE
-	return effects.refill_target(seat, self, HAND_SIZE)
+	elif effects != null:
+		target = effects.refill_target(seat, self, HAND_SIZE)
+	var short: int = _glass_short.get(seat, 0)
+	_glass_short.erase(seat)
+	return maxi(target - short, 0)
 
 
 ## Attack cap: the defender's hand. Bulwark lowers it, Overwhelm raises it.

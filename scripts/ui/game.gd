@@ -36,6 +36,16 @@ const BOARD_CENTER := Vector2(960, 540)
 @export_range(0.05, 1.0, 0.01) var hand_follow := 0.30
 @export_range(0.05, 1.0, 0.01) var drag_follow := 0.40
 
+@export_group("Impact")
+@export_range(1.0, 1.4, 0.01) var land_lift := 1.12 ## played cards arrive this much bigger, then slap down
+@export_range(0, 60, 1) var land_dust := 22 ## grit particles per landing, 0 = off
+@export_range(0.0, 30.0, 0.5) var jostle_px := 7.0 ## nearby table cards bump this far
+@export_range(0.0, 40.0, 0.5) var knock_px := 12.0 ## a beaten attack card gets shoved this far
+@export_range(0.0, 0.3, 0.01) var knock_turn := 0.09 ## ...and turned this much (radians)
+@export_range(0.0, 20.0, 0.5) var heavy_shake := 5.0 ## trump and Joker beats rattle the table
+@export_range(0.0, 0.2, 0.01) var heavy_hit_stop := 0.06 ## ...and freeze for this long
+@export_range(0.0, 20.0, 0.5) var stamp_shake := 7.0 ## the CLEARED stamp rattles the table
+
 @export_group("Hand fan")
 @export_range(250.0, 5000.0, 10.0) var hand_fan_radius := 900.0 ## larger = flatter
 @export_range(24.0, 160.0, 1.0) var hand_card_spacing := 98.0
@@ -81,6 +91,7 @@ var game: DurakGame
 @onready var _draft_overlay: Control = $UI/Root/DraftOverlay
 @onready var _draft_title: Label = $UI/Root/DraftOverlay/Title
 @onready var _draft_countdown: Label = $UI/Root/DraftOverlay/Countdown
+@onready var _draft_reroll: Button = $UI/Root/DraftOverlay/Reroll
 @onready var _reserve_label: Label = $UI/Root/ReserveLabel
 @onready var _talon_label: Label = $UI/Root/TalonLabel
 @onready var _discard_label: Label = $UI/Root/DiscardLabel
@@ -121,11 +132,12 @@ var _move_pending := false # laid a card this turn, not yet released to the bots
 var _awaiting_ack := false # client: our action is in flight to the host
 var _hand_slots: Array = []
 var _open_attack_views: Array = [] # unbeaten attacks
-var _draft_card_views: Dictionary = {} # draft overlay cards, rebuilt each resync
+var _draft_card_views: Dictionary = {} # draft overlay cards, rebuilt when the offer changes
 var _ephemeral_views: Dictionary = {} # in-flight views not otherwise tracked
 var _draft_buttons: Array[Control] = [] # click targets over _draft_card_views
 var _reserve_draws_this_action: Dictionary = {} # drawn from the reserve this action, so they fly in from there
 var _drag := {}
+var _knocks := {} # card -> Vector3 shove from being beaten, added to its table jitter
 var _hovered_view: Node = null
 var _headless := false
 var _menu_open := false # blocks board input, doesn't pause
@@ -180,6 +192,7 @@ func _ready() -> void:
 	_hand_sort_button.pressed.connect(_on_hand_sort_pressed)
 	_confirm_button.pressed.connect(_on_confirm)
 	_take_button.pressed.connect(_on_take)
+	_draft_reroll.pressed.connect(_on_draft_reroll)
 	_pass_button.pressed.connect(_on_pass)
 	_again_button.pressed.connect(_restart)
 	_menu_button.pressed.connect(_to_menu)
@@ -510,6 +523,7 @@ func _new_game(replay: Array = []) -> void:
 	_busy = false
 	_move_pending = false
 	_awaiting_ack = false
+	_knocks.clear()
 	# Every peer deals identically from the same seed.
 	var game_seed := NetSession.seed if NetSession.active else 0
 	var players := NetSession.num_players
@@ -741,8 +755,10 @@ func _run_bot_turns() -> void:
 		await _perform(action)
 		if run_id != _game_id or epoch != _turn_epoch or game.is_finished():
 			return
-		if bot_delay > 0.0 and not Bot.pick(game, excluded).is_empty():
-			await _wait(bot_delay) # only if another bot move follows
+		var next := Bot.pick(game, excluded)
+		# only space out moves people watch, draft picks are hidden
+		if bot_delay > 0.0 and not next.is_empty() and next.type != "draft_pick":
+			await _wait(bot_delay)
 
 
 # ---------------------------------------------------------------- multiplayer sync
@@ -1198,9 +1214,11 @@ func _apply_and_animate(action: Dictionary) -> bool:
 	if human_seat >= 0:
 		var still_held: Array = game.hands[human_seat]
 		_hand_slots = _hand_slots.filter(func(sl): return sl.card in still_held)
+		if not _drag.is_empty() and _drag.card not in still_held:
+			_drag = {} # a special took the card I was holding
 	# captured now, the next apply_action() clears it
 	if not game.effect_log.is_empty():
-		_flash_effect(game.effect_log.duplicate())
+		_flash_effect(game.effect_log.duplicate(), action.type != "draft_pick")
 	# Mirror peeks: only the ones for our seat
 	_show_peeks(game.private_log)
 
@@ -1283,9 +1301,8 @@ func _apply_and_animate(action: Dictionary) -> bool:
 		if card == lead and not game.table.any(func(p): return p.attack == card or p.defense == card):
 			slot = lead_slot
 		view.z_index = slot.z
-		_animate_to(view, slot.pos, slot.angle, _fit_scale(view, table_card_height), play_anim, 0.0)
+		_animate_land(view, card, slot)
 	if not played.is_empty():
-		Sfx.deal_burst(played.size(), deal_stagger)
 		await _wait(play_beat)
 		if run_id != _game_id: return true
 
@@ -1303,9 +1320,13 @@ func _apply_and_animate(action: Dictionary) -> bool:
 		await _wait(special_move_beat)
 		if run_id != _game_id: return true
 
-	# 1.5 burned cards go up in flames
+	# 1.5 burned cards go up in flames, Glass shatters
 	if not burned_now.is_empty():
-		Sfx.fire()
+		var glass_count := burned_now.filter(func(e): return e.card.special == &"glass").size()
+		if glass_count < burned_now.size():
+			Sfx.fire()
+		if glass_count > 0:
+			Sfx.glass()
 		for entry in burned_now:
 			_animate_burn(entry.card, entry.from)
 		await _wait(burn_beat)
@@ -1381,7 +1402,7 @@ func _stamp_table(text: String) -> Control:
 	_ephemeral_views[box] = true # not a card, keep the orphan sweep off it
 	box.tree_exiting.connect(func(): _ephemeral_views.erase(box))
 	_card_layer.add_child(box)
-	_special_ui.slam(box)
+	_special_ui.slam(box).tween_callback(ImpactFx.shake.bind(self, stamp_shake))
 	box.position = BOARD_CENTER - box.pivot_offset
 	box.rotation = randf_range(-0.22, -0.1)
 	return box
@@ -1549,6 +1570,13 @@ func _on_take() -> void:
 			return
 
 
+func _on_draft_reroll() -> void:
+	for action in _human_actions():
+		if action.type == "draft_reroll":
+			_submit(action)
+			return
+
+
 func _on_pass() -> void:
 	for action in _human_actions():
 		if action.type == "pass":
@@ -1617,11 +1645,12 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
 		_close_menu() if _menu_open else _open_menu()
 		return
-	if _board_blocked() or not _waiting_for_human or _awaiting_ack:
+	# cards can be picked up any time, even mid-animation. The drop checks legality
+	if _board_blocked() or _awaiting_ack:
 		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed:
-			var targets := _choice_target_seats()
+			var targets := _choice_target_seats() if _waiting_for_human else {}
 			for seat in targets:
 				if _seat_click_rect(seat).has_point(_mouse()):
 					_submit(targets[seat])
@@ -1638,7 +1667,7 @@ func _begin_drag() -> void:
 	for i in range(_hand_slots.size() - 1, -1, -1):
 		var slot: Dictionary = _hand_slots[i]
 		var hit := _card_hit(slot.view, mouse) if slot.view == _hovered_view else _hand_slot_rect(slot).has_point(mouse)
-		if slot.playable and hit:
+		if _lifts(slot) and hit:
 			_stop_tween(slot.view)
 			_drag = {
 				view = slot.view, card = slot.card, home_pos = slot.home_pos,
@@ -1774,10 +1803,11 @@ func _show_peeks(entries: Array) -> void:
 
 
 ## Queue effect log lines over the table one at a time, and keep them in the Log.
-func _flash_effect(messages: Array[String]) -> void:
+func _flash_effect(messages: Array[String], toast := true) -> void:
 	for msg in messages:
 		var text := _pretty(msg)
-		_effect_queue.append(text)
+		if toast:
+			_effect_queue.append(text)
 		_effect_history_add(text)
 
 
@@ -2151,7 +2181,7 @@ func _process(_delta: float) -> void:
 		var view: Node2D = slot.view
 		if dragging and view == _drag.view:
 			continue
-		if view.has_meta("tween") and is_instance_valid(view.get_meta("tween")) and view.get_meta("tween").is_running():
+		if _is_tweening(view):
 			continue # mid-animation, the tween owns it
 		if view.has_meta("held"):
 			continue # waiting on the table for the move to land
@@ -2406,7 +2436,8 @@ func _table_slot_pos(index: int, attack_count: int, is_defense: bool) -> Vector2
 ## Small per-card offset and tilt, like a person put it down. Stable, visual only.
 func _table_jitter(card: CardData) -> Vector3:
 	var h := hash("%s%s%d" % [str(card), card.special, card.get_instance_id()])
-	return Vector3(float(h % 13) - 6.0, float((h / 13) % 13) - 6.0, (float((h / 169) % 100) / 100.0 - 0.5) * 0.08)
+	var jitter := Vector3(float(h % 13) - 6.0, float((h / 13) % 13) - 6.0, (float((h / 169) % 100) / 100.0 - 0.5) * 0.08)
+	return jitter + _knocks.get(card, Vector3.ZERO)
 
 
 # z bands: trump 1 < piles 5 < hand 10 < table (defence one above its attack)
@@ -2658,7 +2689,10 @@ func _zone_pos(zone: String) -> Vector2:
 const burn_beat := 0.8
 
 
+const GLINT_COLOR := Color(0.85, 0.95, 1.0, 0.9)
+
 ## A card leaving the game burns where it is, on its own view or a temporary one.
+## Glass shatters instead, with a burst of glitter and a little jolt.
 func _animate_burn(card: CardData, from_zone: String) -> void:
 	var view: Sprite2D = _card_views.get(card)
 	if view != null:
@@ -2674,7 +2708,13 @@ func _animate_burn(card: CardData, from_zone: String) -> void:
 	view.z_index = 40
 	_ephemeral_views[view] = true
 	var tween := create_tween()
-	tween.tween_method(view.set_burn, 0.0, 1.0, burn_beat)
+	if card.special == &"glass":
+		tween.tween_method(view.set_shatter, 0.0, 1.0, burn_beat * 0.7)
+		var size := view.texture.get_size() * view.scale * 0.7
+		ImpactFx.dust(_card_layer, view.position, view.rotation, size, 41, 36, GLINT_COLOR)
+		ImpactFx.shake(self, heavy_shake * 0.6)
+	else:
+		tween.tween_method(view.set_burn, 0.0, 1.0, burn_beat)
 	await tween.finished
 	_ephemeral_views.erase(view)
 	if is_instance_valid(view):
@@ -2858,12 +2898,77 @@ func _animate_to(view: Node2D, pos: Vector2, angle: float,
 	view.set_meta("tween", tween)
 
 
+## Fly a played card in a little oversized, slap it down, then hit the table.
+func _animate_land(view: Sprite2D, card: CardData, slot: Dictionary) -> void:
+	var rest := _fit_scale(view, table_card_height)
+	var fly := play_anim * 0.75
+	_animate_to(view, slot.pos, slot.angle, rest * land_lift, fly, 0.0)
+	var tween: Tween = view.get_meta("tween")
+	tween.chain().tween_property(view, "scale", rest, play_anim - fly) \
+		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tween.chain().tween_callback(_on_card_landed.bind(card, view))
+
+
+func _on_card_landed(card: CardData, view: Sprite2D) -> void:
+	if _headless or not is_instance_valid(view):
+		return
+	var pair := game.table.filter(func(p): return p.attack == card or p.defense == card)
+	var beaten: CardData = pair[0].attack if not pair.is_empty() and pair[0].defense == card else null
+	var heavy := beaten != null and (card.suit == game.trump_suit or card.special == &"joker")
+	Sfx.deal(3.0 if heavy else 0.0)
+	var size := view.texture.get_size() * view.scale * 0.8
+	ImpactFx.dust(_card_layer, view.position, view.rotation, size, view.z_index - 1, land_dust)
+	if beaten != null:
+		_knock(beaten, view.position)
+	for other in _card_views:
+		if other != card and other != beaten:
+			_jostle(_card_views[other], view.position)
+	if heavy:
+		ImpactFx.shake(self, heavy_shake)
+		ImpactFx.hit_stop(get_tree(), heavy_hit_stop)
+
+
+## Shove a beaten attack card away from what hit it. Kept in its jitter so it stays askew.
+func _knock(card: CardData, from: Vector2) -> void:
+	var view: Sprite2D = _card_views.get(card)
+	if view == null:
+		return
+	var away := (view.position - from).normalized()
+	var turn := knock_turn * (1.0 if away.x < 0.0 else -1.0)
+	_knocks[card] = _knocks.get(card, Vector3.ZERO) + Vector3(away.x * knock_px, away.y * knock_px, turn)
+	var slot := _table_target_for(card)
+	_animate_to(view, slot.pos, slot.angle, view.scale, 0.12, 0.0)
+
+
+## Bump a nearby table card out and let it settle back.
+func _jostle(view: Sprite2D, from: Vector2) -> void:
+	if not is_instance_valid(view) or _is_tweening(view) or _hand_slots.any(func(s): return s.view == view):
+		return
+	var offset := view.position - from
+	var reach := table_card_height * 1.3
+	if offset.length() > reach:
+		return
+	var home := view.position
+	var push := offset.normalized() * jostle_px * (1.0 - offset.length() / reach)
+	var tween := create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tween.tween_property(view, "position", home + push, 0.05)
+	tween.tween_property(view, "position", home, 0.22)
+	view.set_meta("tween", tween)
+
+
 ## Bend the card and back to flat over its flight, peaking early.
 func _flex_in_flight(view: Node2D, duration: float) -> void:
 	if deal_bend == 0.0:
 		return
 	view.create_tween().tween_method(
 		func(t: float): view.set_bend(sin(PI * sqrt(t)) * deal_bend), 0.0, 1.0, duration)
+
+
+func _is_tweening(view: Node2D) -> bool:
+	if not view.has_meta("tween"):
+		return false
+	var tween = view.get_meta("tween")
+	return is_instance_valid(tween) and tween.is_running()
 
 
 func _stop_tween(view: Node2D) -> void:
@@ -2987,7 +3092,15 @@ func _update_reserve_ui() -> void:
 	# the overlay stays up until everyone's picked, not just you
 	var draft_actions := _draft_pick_actions()
 	_draft_overlay.visible = game._draft_pause_active()
-	_draft_title.text = "Waiting for other players..." if draft_actions.is_empty() else "Draft - pick one"
+	_draft_title.text = "Waiting for other players..." if draft_actions.is_empty() else "Draft, pick %d of %d" % [
+		DurakGame.DRAFT_SESSION_PICKS - game.draft_session_left[human_seat] + 1, DurakGame.DRAFT_SESSION_PICKS]
+	# one reroll per draft, the button stays to show it's spent
+	var can_reroll := human_seat >= 0 and game.draft_reroll_ready[human_seat]
+	_draft_reroll.visible = not draft_actions.is_empty()
+	_draft_reroll.disabled = not can_reroll
+	_draft_reroll.text = "Reroll" if can_reroll else "Rerolled"
+	if _choice_kind() in OVERLAY_CHOICES:
+		_draft_reroll.visible = false
 	if _choice_kind() == "stack":
 		# Stack: the talon's top cards, click in draw order. Placed ones sit below, numbered
 		draft_actions = _special_choice_actions()
@@ -2998,9 +3111,8 @@ func _update_reserve_ui() -> void:
 		return
 	if _choice_kind() == "black_market":
 		# Black Market: the discard's last cards, click the ones you want
-		var left: int = game._special_choice.picks - game._special_choice.taken.size()
 		_draft_overlay.visible = true
-		_draft_title.text = "Black Market: take %d more from the discard" % left
+		_draft_title.text = "Black Market: take one from the discard"
 		_rebuild_draft_cards(_special_choice_actions())
 		return
 	_rebuild_draft_cards(draft_actions)
@@ -3009,6 +3121,9 @@ func _update_reserve_ui() -> void:
 ## Rebuild the overlay's cards each call (at most 4). Each card gets an invisible
 ## click target on top, since Sprite2D has no click signal.
 func _rebuild_draft_cards(actions: Array, placed: Array = []) -> void:
+	var shown: Array = actions.map(func(a): return a.card) + placed
+	if shown == _draft_card_views.keys():
+		return # same offer, a bot picking elsewhere mustn't reset it
 	for view in _draft_card_views.values():
 		view.queue_free()
 	_draft_card_views.clear()

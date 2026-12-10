@@ -31,6 +31,8 @@ uniform float stripes = 0.0; // 1 = Hazard warning stripes
 uniform float irradiated = 0.0; // Fallout
 uniform float frozen = 0.0; // Frostbite
 uniform float burn = 0.0; // 0..1, Flame Hazard / Purge
+uniform float glass = 0.0; // 1 = Glass card: cold tint, bevel, hairline cracks
+uniform float shatter = 0.0; // 0..1, Glass breaking: cracks race across, then shards drop out
 uniform float shed = 0.0; // 0..1, a spent special's paint burning off
 uniform float sticky = 0.0; // 1 = Spilt Samogon glaze
 uniform float ink_fleck_light = 1.0; // 1 = paper showing through, 0 = dark dirt
@@ -84,6 +86,54 @@ float blobs(vec2 p, float cells, float odds, float rmin, float rmax, float hard)
 		}
 	}
 	return best;
+}
+
+// Short hairline scratches, about one per cell at a random angle. 0..1 coverage.
+float hairlines(vec2 p, float cells, float odds) {
+	float best = 0.0;
+	vec2 g = p * cells;
+	vec2 cell = floor(g);
+	for (int y = -1; y <= 1; y++) {
+		for (int x = -1; x <= 1; x++) {
+			vec2 id = cell + vec2(float(x), float(y));
+			if (hash(id * 2.31 + 0.7) > odds) {
+				continue;
+			}
+			vec2 d = g - (id + vec2(hash(id + 1.3), hash(id + 2.7)));
+			float a = hash(id + 4.1) * 3.1416;
+			vec2 dir = vec2(cos(a), sin(a));
+			float len = mix(0.4, 1.3, hash(id + 5.9));
+			float along = dot(d, dir) / len;
+			float across = abs(dot(d, vec2(-dir.y, dir.x)));
+			float line = (1.0 - smoothstep(0.0, 0.045, across)) * step(abs(along), 1.0);
+			best = max(best, line * (1.0 - abs(along)) * mix(0.5, 1.0, hash(id + 7.3)));
+		}
+	}
+	return best;
+}
+
+// Voronoi shards: x = distance to the nearest crack, y/z = that shard's random values.
+vec3 shards(vec2 p, float cells) {
+	vec2 g = floor(p * cells);
+	vec2 f = fract(p * cells);
+	float d1 = 8.0;
+	float d2 = 8.0;
+	vec2 id = g;
+	for (int y = -1; y <= 1; y++) {
+		for (int x = -1; x <= 1; x++) {
+			vec2 o = vec2(float(x), float(y));
+			vec2 c = o + vec2(hash(g + o), hash(g + o + 3.1));
+			float d = length(c - f);
+			if (d < d1) {
+				d2 = d1;
+				d1 = d;
+				id = g + o;
+			} else if (d < d2) {
+				d2 = d;
+			}
+		}
+	}
+	return vec3(d2 - d1, hash(id + 7.7), hash(id + 1.9));
 }
 
 // 1 = ink, 0 = paper
@@ -258,12 +308,34 @@ void fragment() {
 			float lv = floor(clamp(ramp, 0.0, 0.999) * gold_bands) / (gold_bands - 1.0);
 			vec3 tone = gold ? mix(vec3(0.80, 0.52, 0.10), vec3(1.0, 0.92, 0.55), lv)
 				: mix(vec3(0.62, 0.26, 0.10), vec3(1.0, 0.74, 0.52), lv);
-			// Rust: hard-edged patches, heavier toward the edges.
+			// Rust: hard-edged patches, heavier toward the edges. Lit by the same bands as the
+			// metal and mottled, with a dark corroded rim, so it reads as part of the surface.
 			float n = vnoise(nuv * 7.0) * 0.65 + vnoise(nuv * 19.0) * 0.35;
-			float rust = step((gold ? 0.74 : 0.68) - (0.08 - min(edge_dist, 0.08)) * 2.0, n);
+			// creeps in from the edges, only the odd spot out in the middle
+			float thr = (gold ? 0.8 : 0.76) - (0.14 - min(edge_dist, 0.14)) * 2.4;
+			float rust = step(thr, n);
+			float rust_rim = step(thr - 0.025, n) - rust;
 			vec3 patch = gold ? vec3(0.50, 0.44, 0.22) : vec3(0.50, 0.24, 0.12);
-			tone = mix(tone, patch, rust * 0.8);
+			patch *= mix(0.78, 1.12, lv) * mix(0.85, 1.1, vnoise(nuv * 60.0));
+			tone = mix(tone, patch, rust * mix(0.55, 0.85, vnoise(nuv * 23.0)));
+			tone *= 1.0 - 0.3 * rust_rim;
 			tex.rgb *= tone;
+			// Red ink sits in the metal, not on it: the light bands shade it (copper and gold
+			// barely move the red channel, so multiplying alone left it flat) and it takes on
+			// some of the metal's tint.
+			float redness = clamp((art.r - max(art.g, art.b)) * 2.0, 0.0, 1.0);
+			vec3 red_ink = art * mix(vec3(1.0), tone, 0.5) * mix(0.6, 1.05, lv);
+			red_ink = mix(red_ink, vec3(dot(red_ink, vec3(0.3, 0.59, 0.11))) * tone * 1.3, 0.2);
+			tex.rgb = mix(tex.rgb, red_ink, redness);
+			// Small wear on the bare metal: hairline scratches and pits.
+			vec2 mp = vec2(uv.x, uv.y * 1.452) + seed;
+			float scratches = max(hairlines(mp, 9.0, 0.5), hairlines(mp + 17.3, 22.0, 0.35) * 0.7) * (1.0 - rust);
+			float pit = step(0.9, vnoise(mp * 140.0)) * step(0.55, vnoise(mp * 9.0));
+			tex.rgb = mix(tex.rgb, tex.rgb * 1.35 + 0.06, scratches * 0.6);
+			tex.rgb *= 1.0 - 0.35 * pit;
+			// matte: rust and printed ink don't mirror the light like bare metal
+			// red is a thin glaze, so it keeps a little more shine than black ink
+			float matte = max(rust, (1.0 - smoothstep(0.55, 0.8, min(art.r, min(art.g, art.b)))) * (0.75 - 0.35 * redness));
 
 			// Two-tone frame, multiplied so corner ranks show through.
 			if (edge_dist < 0.045) {
@@ -277,7 +349,10 @@ void fragment() {
 			float d = mod((uv.x + uv.y) * 0.5 - TIME * shimmer_speed, 1.7) - 0.5;
 			float glint = max(step(abs(d), 0.07), step(abs(d + 0.14), 0.02));
 			vec3 glint_col = gold ? vec3(1.0, 0.98, 0.82) : vec3(1.0, 0.86, 0.72);
-			tex.rgb = mix(tex.rgb, glint_col, glint * 0.7 * (1.0 - rust * 0.7)); // rust stays matte
+			tex.rgb = mix(tex.rgb, glint_col, glint * mix(0.7, 0.12, matte));
+			// scratches flash as the glint's wider glow passes them
+			float glow = 1.0 - smoothstep(0.0, 0.22, abs(d));
+			tex.rgb = mix(tex.rgb, glint_col, scratches * glow * 0.8);
 		} else if (face < 0.5) {
 			// Procedural card back: brick-red print, border, lattice, star medallion.
 			vec2 P = (uv - 0.5) * vec2(1.0, 1.452); // 500x726 aspect
@@ -327,8 +402,57 @@ void fragment() {
 			}
 		}
 
+		// Glass: no paper. A clear slab with the print frosted into it, bevelled edges that
+		// catch the light, hairline cracks and a quick cold glint.
+		if (glass > 0.5 && face > 0.5) {
+			vec2 gp = vec2(uv.x, uv.y * 1.452) + seed;
+			float ink = 1.0 - smoothstep(0.55, 0.8, min(art.r, min(art.g, art.b)));
+			// cut in, so the groove's top-left wall is shaded and the bottom-right one lit
+			vec2 auv = (uv - 0.5) / print_inset + 0.5;
+			vec2 st = vec2(2.0 / 500.0, 2.0 / 726.0) / print_inset;
+			float wall_dark = clamp(ink - ink_at(TEXTURE, auv - st), 0.0, 1.0);
+			float wall_lit = clamp(ink - ink_at(TEXTURE, auv + st), 0.0, 1.0);
+			float red = clamp((art.r - max(art.g, art.b)) * 2.0, 0.0, 1.0);
+			vec3 etch = mix(vec3(0.84, 0.9, 0.93), vec3(1.0, 0.76, 0.78), red); // suits keep a hint of colour
+			vec3 col = mix(vec3(0.66, 0.8, 0.83), etch, ink * 0.9);
+			float a = mix(0.3 + 0.1 * vnoise(gp * 3.0), 0.85, ink); // frosted haze, solid etching
+			col = col * (1.0 - 0.4 * wall_dark) + 0.3 * wall_lit;
+			a += 0.15 * (wall_dark + wall_lit);
+			// slab thickness: the edges facing the light glow, the far ones go dark. Tilt moves the light
+			vec2 light = normalize(vec2(-1.0, -1.0) + vec2(rot_y, -rot_x) * 3.0);
+			float bevel = 1.0 - smoothstep(0.0, 0.022, edge_dist);
+			float facing = step(0.0, dot(uv - 0.5, light));
+			col = mix(col, mix(col * 0.55, vec3(0.92, 0.98, 1.0), facing), bevel * 0.8);
+			a = max(a, bevel * 0.75);
+			// Name label: a faint frosted strip where the nameplate would be, clearing the pips,
+			// with the name etched like the rest of the print
+			vec2 pr = vec2(abs(uv.x - 0.5), abs(uv.y - 0.905));
+			if (min(0.43 - pr.x, 0.062 - pr.y) + (vnoise(nuv * 45.0) - 0.5) * 0.01 > 0.0) {
+				float name_a = 0.0;
+				vec2 tuv = (uv - vec2(0.07, 0.83)) / vec2(0.86, 0.15);
+				if (all(greaterThanEqual(tuv, vec2(0.0))) && all(lessThanEqual(tuv, vec2(1.0))))
+					name_a = texture(name_tex, tuv).a;
+				col = mix(vec3(0.74, 0.85, 0.88) * mix(0.94, 1.0, vnoise(gp * 40.0)), vec3(0.9, 0.95, 0.97), name_a);
+				a = mix(0.34, 0.85, name_a);
+			}
+			// Hazard stripes shrink to a thin band along the top
+			if (uv.y < 0.035 && edge_dist > 0.006) {
+				col = mix(family_color, family_outline, step(0.5, fract((uv.x * 0.69 + uv.y) * 9.0)));
+				a = 0.9;
+			}
+			float cracks = hairlines(gp, 5.0, 0.4);
+			col = mix(col, vec3(0.92, 0.98, 1.0), cracks * 0.6);
+			a = max(a, cracks * 0.6);
+			float gd = mod((uv.x - uv.y) * 0.6 - TIME * 1.1, 2.2) - 0.5;
+			float glint = max(step(abs(gd), 0.035), step(abs(gd + 0.09), 0.012));
+			col = mix(col, vec3(0.92, 0.99, 1.0), glint * 0.6);
+			a = max(a, glint * 0.5);
+			tex.rgb = col;
+			tex.a *= a;
+		}
+
 		// Special nameplate: a ragged paint strip across the bottom.
-		if (paint_on && face > 0.5 && joker < 0.5) {
+		if (paint_on && face > 0.5 && joker < 0.5 && glass < 0.5) { // Glass etches its name instead
 			vec2 r = vec2(abs(uv.x - 0.5), abs(uv.y - 0.905));
 			float inside = min(0.43 - r.x, 0.075 - r.y) + (vnoise(nuv * 45.0) - 0.5) * 0.01;
 			if (inside > 0.0) {
@@ -371,6 +495,13 @@ void fragment() {
 			vec3 amber = vec3(0.78, 0.5, 0.14);
 			tex.rgb = mix(tex.rgb, tex.rgb * amber * 1.35, 0.3 + 0.35 * max(drip, puddle));
 			tex.rgb += vec3(0.25, 0.2, 0.1) * step(0.9, vnoise(nuv * 30.0 + TIME * 0.2)) * max(drip, puddle);
+		}
+		if (shatter > 0.0) { // Glass breaking
+			vec3 sh = shards(vec2(uv.x, uv.y * 1.452) + seed, 4.5);
+			float crack = 1.0 - smoothstep(0.0, 0.035, sh.x);
+			tex.rgb = mix(tex.rgb, vec3(0.93, 0.98, 1.0), crack * clamp(shatter * 4.0, 0.0, 1.0));
+			tex.rgb *= 1.0 + 0.25 * (sh.z - 0.5) * step(0.2, shatter); // shards catch light differently
+			tex.a *= 1.0 - step(0.3 + sh.y * 0.6, shatter);
 		}
 		if (burn > 0.0) { // burning away
 			float n = char_noise(nuv);
