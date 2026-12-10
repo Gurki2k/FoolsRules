@@ -317,7 +317,7 @@ func _check_muzzle(game: DurakGame) -> String:
 	if game.table.is_empty():
 		return ""
 	for seat in game.num_players:
-		if not game._throw_in_locked.has(seat) and not game.is_muzzled(seat):
+		if not game.throw_in_locked.has(seat) and not game.is_muzzled(seat):
 			continue
 		for action in game.get_legal_actions(seat):
 			if action.type == "attack":

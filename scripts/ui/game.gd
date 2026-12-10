@@ -527,7 +527,7 @@ func _new_game(replay: Array = []) -> void:
 	# Every peer deals identically from the same seed.
 	var game_seed := NetSession.seed if NetSession.active else 0
 	var players := NetSession.num_players
-	# SpecialEffects is stateless (randomness goes through game._rng), so it's sync-safe.
+	# SpecialEffects is stateless (randomness goes through game.rng), so it's sync-safe.
 	game = DurakGame.new(players, game_seed, SpecialEffects.new())
 	_special_ui.reset()
 	_ensure_seat_labels(game.num_players)
@@ -2000,7 +2000,7 @@ func _special_choice_actions() -> Array:
 	return _human_actions().filter(func(a): return a.type == "special_choice")
 
 
-## On expiry a random offer is picked. Client-side UI choice, so no game._rng.
+## On expiry a random offer is picked. Client-side UI choice, so no game.rng.
 func _update_draft_timer() -> void:
 	var offers := _draft_pick_actions()
 	if draft_seconds <= 0.0 or _busy or _menu_open or _awaiting_ack or offers.is_empty():
@@ -2055,7 +2055,7 @@ const OVERLAY_CHOICES := ["stack", "black_market"]
 func _choice_kind() -> String:
 	if game == null or game.phase != DurakGame.Phase.SPECIAL_CHOICE or _special_choice_actions().is_empty():
 		return ""
-	return game._special_choice.get("kind", "")
+	return game.special_choice.get("kind", "")
 
 
 func _choice_banner() -> String:
@@ -2096,7 +2096,7 @@ func _rebuild_forge_modes() -> void:
 	if _choice_kind() != "forge_source" or _forge_pick == null:
 		_forge_pick = null
 		return
-	var target: CardData = game._special_choice.get("target")
+	var target: CardData = game.special_choice.get("target")
 	_forge_modes = HBoxContainer.new()
 	_forge_modes.add_theme_constant_override("separation", 16)
 	for action in _special_choice_actions():
@@ -2236,22 +2236,22 @@ func _unplayable_reason(card: CardData) -> String:
 			return "Irradiated. It can't defend until it wears off."
 		if joker:
 			return "The Joker can't be your last card."
-		if not game._can_play_defense(card):
+		if not game.can_play_defense(card):
 			return "This card can't be used to defend."
 		return "Doesn't beat anything on the table. You need a higher card of the same suit, or a trump."
 	if joker:
 		return "The Joker only defends. It can't attack or be thrown in."
 	if game.is_muzzled(human_seat) and not game.table.is_empty():
 		return "Muzzled. No throw-ins while you hold the Muzzle. Lead or defend with it to get rid of it."
-	if game._throw_in_locked.has(human_seat):
+	if game.throw_in_locked.has(human_seat):
 		return "Iron Curtain. Only the lead attacker can throw in this attack."
 	if game.table.is_empty():
 		return "This card can't lead an attack."
 	if card.status == &"frozen":
 		return "Frozen. It can lead, but not be thrown in."
-	if not game._can_add_attack(human_seat):
+	if not game.can_add_attack(human_seat):
 		return "The table's full. The defender can't take any more."
-	var ranks: Array = game._table_ranks()
+	var ranks: Array = game.table_ranks()
 	if not ranks.has(card.rank):
 		ranks.sort()
 		var names := ranks.map(func(r): return CardData.RANK_NAMES.get(r, str(r)))
@@ -3035,7 +3035,7 @@ func _playable_cards() -> Dictionary:
 ## Turn banner, shown only while it's your move.
 func _update_status() -> void:
 	var text := ""
-	if not game.is_finished() and _waiting_for_human and not game._draft_pause_active() and not _human_actions().is_empty():
+	if not game.is_finished() and _waiting_for_human and not game.draft_pause_active() and not _human_actions().is_empty():
 		match game.phase:
 			DurakGame.Phase.SPECIAL_CHOICE:
 				text = "" if _choice_kind() in OVERLAY_CHOICES else _choice_banner()
@@ -3086,7 +3086,7 @@ func _update_reserve_ui() -> void:
 
 	# the overlay stays up until everyone's picked, not just you
 	var draft_actions := _draft_pick_actions()
-	_draft_overlay.visible = game._draft_pause_active()
+	_draft_overlay.visible = game.draft_pause_active()
 	_draft_title.text = "Waiting for other players..." if draft_actions.is_empty() else "Draft, pick %d of %d" % [
 		DurakGame.DRAFT_SESSION_PICKS - game.draft_session_left[human_seat] + 1, DurakGame.DRAFT_SESSION_PICKS]
 	# one reroll per draft, the button stays to show it's spent
@@ -3099,7 +3099,7 @@ func _update_reserve_ui() -> void:
 	if _choice_kind() == "stack":
 		# Stack: the talon's top cards, click in draw order. Placed ones sit below, numbered
 		draft_actions = _special_choice_actions()
-		var placed: Array = game._special_choice.get("order", [])
+		var placed: Array = game.special_choice.get("order", [])
 		_draft_overlay.visible = true
 		_draft_title.text = "Stack: pick the %s card off the talon" % _ordinal(placed.size() + 1)
 		_rebuild_draft_cards(draft_actions, placed)

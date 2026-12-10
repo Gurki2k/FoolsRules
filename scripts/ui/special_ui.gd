@@ -264,28 +264,28 @@ func refresh() -> void:
 	var table_tags: Array[String] = []
 	if g.game.joker_shut:
 		table_tags.append("JOKER: NO THROW-INS")
-	if g.game._turn_direction < 0:
+	if g.game.turn_direction < 0:
 		table_tags.append("PLAY REVERSED")
-	if Array(g.game._turn_order) != range(g.game.num_players):
+	if Array(g.game.turn_order) != range(g.game.num_players):
 		table_tags.append("SEATS SCRAMBLED")
 	if not table_tags.is_empty():
 		_badges[-1] = _badge_column(table_tags, [], -1)
 
 
 func _tags_for(seat: int) -> Array[String]:
-	var e = g.game
+	var game: DurakGame = g.game
 	var tags: Array[String] = []
-	if e._refill_target_override.has(seat):
-		tags.append("REFILL %d" % e._refill_target_override[seat])
-	if e._refill_priority_seat == seat:
+	if game.refill_target_override.has(seat):
+		tags.append("REFILL %d" % game.refill_target_override[seat])
+	if game.refill_priority_seat == seat:
 		tags.append("DRAWS FIRST")
-	if e._refill_last_seat == seat:
+	if game.refill_last_seat == seat:
 		tags.append("DRAWS LAST")
-	if e._refill_from_discard.has(seat):
+	if game.refill_from_discard.has(seat):
 		tags.append("BLACK MARKET")
-	if e._throw_in_locked.has(seat):
+	if game.throw_in_locked.has(seat):
 		tags.append("NO THROW-INS")
-	if e._denounced_seat == seat:
+	if game.denounced_seat == seat:
 		tags.append("DEFENDS NEXT")
 	return tags
 

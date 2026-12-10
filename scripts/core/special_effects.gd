@@ -1,6 +1,7 @@
 class_name SpecialEffects
 extends RefCounted
 ## All special card behaviour lives here. special_cards.gd is the data.
+## Works on DurakGame's public rule state directly, see the note at the top of that file.
 
 ## Trace every fired trigger to the console.
 const TRACE := false
@@ -17,7 +18,7 @@ func handle(id: StringName, card: CardData, trigger: int, game, ctx: Dictionary)
 	if TRACE:
 		print("[fx] %s <- trigger %d" % [id, trigger])
 	if trigger == DurakGame.Trigger.ON_THROW_IN and id in THROW_IN_EFFECTS:
-		game._last_throw_in_special = id # for Samizdat
+		game.last_throw_in_special = id # for Samizdat
 	match id:
 		&"sift":
 			if trigger == DurakGame.Trigger.ON_PICKUP:
@@ -79,14 +80,14 @@ func handle(id: StringName, card: CardData, trigger: int, game, ctx: Dictionary)
 				_solidarity(game, card, ctx)
 		&"black_market":
 			if trigger == DurakGame.Trigger.ON_THROW_IN:
-				game._refill_from_discard[ctx.seat] = true
+				game.refill_from_discard[ctx.seat] = true
 				game.effect_log.append("Black Market: P%d picks their refill from the discard pile this round" % ctx.seat)
 		&"ration_card":
 			if trigger == DurakGame.Trigger.ON_THROW_IN:
 				_ration_card(game, ctx.seat)
 		&"denunciation":
 			if trigger == DurakGame.Trigger.ON_THROW_IN:
-				game._request_special_choice(ctx.seat, "denounce", {}, "attack_resolve")
+				game.request_special_choice(ctx.seat, "denounce", {}, "attack_resolve")
 		&"propaganda":
 			if trigger == DurakGame.Trigger.ON_THROW_IN:
 				_propaganda(game, card)
@@ -94,7 +95,7 @@ func handle(id: StringName, card: CardData, trigger: int, game, ctx: Dictionary)
 			if trigger == DurakGame.Trigger.ON_DEFENSE_PLAYED:
 				for seat in game.num_players:
 					if seat != game.attacker and seat != game.defender:
-						game._throw_in_locked[seat] = true # this bout only
+						game.throw_in_locked[seat] = true # this bout only
 				game.effect_log.append("Iron Curtain: only P%d may throw in until this attack ends" % game.attacker)
 		&"flame_hazard":
 			if trigger == DurakGame.Trigger.ON_DEFENSE_SUCCESS:
@@ -174,7 +175,7 @@ func can_take(game) -> bool:
 			break
 	if not has_compel:
 		return true
-	return not game._can_full_defense(game.defender)
+	return not game.can_full_defense(game.defender)
 
 
 ## Sidestep: this card may deflect without matching rank.
@@ -194,10 +195,10 @@ func deflect_skips_one(card: CardData, _game) -> bool:
 func _sift(game, card: CardData) -> void:
 	var moved := mini(3, game.discard.size())
 	for _i in moved:
-		var idx: int = game._rng.randi_range(0, game.discard.size() - 1)
+		var idx: int = game.rng.randi_range(0, game.discard.size() - 1)
 		game.deck.append(game.discard.pop_at(idx))
 	if moved > 0:
-		game._shuffle(game.deck)
+		game.shuffle(game.deck)
 		game.effect_log.append(
 			"Sift shuffles %d card%s from the discard back into the talon" % [
 				moved, "" if moved == 1 else "s"])
@@ -208,7 +209,7 @@ func _sift(game, card: CardData) -> void:
 
 
 func _barbed(game, defender: int) -> void:
-	game._refill_target_override[defender] = 7
+	game.refill_target_override[defender] = 7
 	game.effect_log.append("Barbed refills P%d to 7 this round" % defender)
 
 
@@ -227,12 +228,12 @@ func _cull(game, seat: int) -> void:
 
 
 func _greedy(game, seat: int) -> void:
-	game._refill_priority_seat = seat
+	game.refill_priority_seat = seat
 	game.effect_log.append("Greedy gives P%d refill priority this round" % seat)
 
 
 func _last(game) -> void:
-	game._refill_last_seat = game.attacker
+	game.refill_last_seat = game.attacker
 	game.effect_log.append("Last pushes P%d to refill last this round" % game.attacker)
 
 
@@ -250,7 +251,7 @@ func _holdout(game, seat: int) -> void:
 	if game.discard.is_empty():
 		game.effect_log.append("Holdout finds nothing in the discard to take")
 		return
-	var idx: int = game._rng.randi_range(0, game.discard.size() - 1)
+	var idx: int = game.rng.randi_range(0, game.discard.size() - 1)
 	var card: CardData = game.discard.pop_at(idx)
 	game.hands[seat].append(card)
 	game.effect_log.append("Holdout takes a card from the discard into P%d's hand" % seat)
@@ -361,7 +362,7 @@ func _request_palm(game, seat: int) -> void:
 	if not has_target:
 		game.effect_log.append("Palm finds no one to trade with")
 		return
-	game._request_special_choice(seat, "palm", {}, "attack_resolve")
+	game.request_special_choice(seat, "palm", {}, "attack_resolve")
 
 
 func _finish_palm(game, seat: int, target: int) -> void:
@@ -369,8 +370,8 @@ func _finish_palm(game, seat: int, target: int) -> void:
 	var theirs: Array = game.hands[target]
 	if mine.is_empty() or theirs.is_empty():
 		return
-	var mine_card: CardData = mine[game._rng.randi_range(0, mine.size() - 1)]
-	var their_card: CardData = theirs[game._rng.randi_range(0, theirs.size() - 1)]
+	var mine_card: CardData = mine[game.rng.randi_range(0, mine.size() - 1)]
+	var their_card: CardData = theirs[game.rng.randi_range(0, theirs.size() - 1)]
 	mine.erase(mine_card)
 	theirs.erase(their_card)
 	mine.append(their_card)
@@ -380,12 +381,12 @@ func _finish_palm(game, seat: int, target: int) -> void:
 
 ## Singleout: the thrower picks who defends. Always has a valid target.
 func _request_singleout(game, seat: int) -> void:
-	game._request_special_choice(seat, "singleout", {}, "attack_resolve")
+	game.request_special_choice(seat, "singleout", {}, "attack_resolve")
 
 
 func _finish_singleout(game, _seat: int, target: int) -> void:
 	game.defender = target
-	game._set_attack_limit()
+	game.set_attack_limit()
 	game.effect_log.append("Singleout makes P%d the defender this bout" % target)
 
 
@@ -396,7 +397,7 @@ func _request_stack(game, seat: int) -> void:
 		return
 	var n: int = mini(5, game.deck.size())
 	var pool: Array = game.deck.slice(game.deck.size() - n, game.deck.size())
-	game._request_special_choice(seat, "stack", {pool = pool, order = []}, "attack_resolve")
+	game.request_special_choice(seat, "stack", {pool = pool, order = []}, "attack_resolve")
 
 
 func _finish_stack(game, seat: int, order: Array) -> void:
@@ -412,11 +413,11 @@ func _request_forge(game, seat: int) -> void:
 	if game.hands[seat].size() < 2:
 		game.effect_log.append("Forge finds nothing else in P%d's hand to copy" % seat)
 		return
-	game._request_special_choice(seat, "forge_target", {}, "refill_continue")
+	game.request_special_choice(seat, "forge_target", {}, "refill_continue")
 
 
 func _finish_forge(game, seat: int, target: CardData, source: CardData, mode: String) -> void:
-	game._forge_overrides.append({card = target, rank = target.rank, suit = target.suit})
+	game.forge_overrides.append({card = target, rank = target.rank, suit = target.suit})
 	var was := str(target)
 	if mode == "rank":
 		target.rank = source.rank
@@ -430,12 +431,12 @@ func _scramble(game) -> void:
 	if game.num_players < 4:
 		game.effect_log.append("Scramble needs at least 4 players to shuffle seating")
 		return
-	game._shuffle(game._turn_order)
+	game.shuffle(game.turn_order)
 	game.effect_log.append("Scramble shuffles the seating order for the rest of the match")
 
 
 func _turnabout(game) -> void:
-	game._turn_direction *= -1
+	game.turn_direction *= -1
 	game.effect_log.append("Turnabout reverses the direction of play")
 
 
@@ -445,7 +446,7 @@ func _mirror_attack(game, seat: int) -> void:
 	if defender_hand.is_empty():
 		return
 	var pool: Array = defender_hand.duplicate()
-	game._shuffle(pool)
+	game.shuffle(pool)
 	var peek: Array = pool.slice(0, mini(3, pool.size()))
 	var shown: Array = peek.map(func(c): return str(c))
 	# `picks` feed the dossier, `text` the log
@@ -461,7 +462,7 @@ func _mirror_defense(game, seat: int) -> void:
 		if other == seat or game.is_out[other] or game.hands[other].is_empty():
 			continue
 		var pool: Array = game.hands[other]
-		var card: CardData = pool[game._rng.randi_range(0, pool.size() - 1)]
+		var card: CardData = pool[game.rng.randi_range(0, pool.size() - 1)]
 		lines.append("P%d: %s" % [other, str(card)])
 		picks.append({card = card, owner = other})
 	if not lines.is_empty():
@@ -483,7 +484,7 @@ func _requisition(game, card: CardData, ctx: Dictionary) -> void:
 
 ## Samizdat: re-runs the last special thrown in, for its own thrower.
 func _samizdat(game, card: CardData, ctx: Dictionary) -> void:
-	var copy: StringName = game._last_throw_in_special
+	var copy: StringName = game.last_throw_in_special
 	if copy == &"":
 		game.effect_log.append("Samizdat finds nothing to copy yet")
 		return
@@ -503,18 +504,18 @@ func _solidarity(game, card: CardData, ctx: Dictionary) -> void:
 		return
 	game.effect_log.append("Solidarity rallies %d special%s on the table" % [
 		others.size(), "" if others.size() == 1 else "s"])
-	game._fire(DurakGame.Trigger.ON_THROW_IN, others, ctx)
+	game.fire(DurakGame.Trigger.ON_THROW_IN, others, ctx)
 
 
 func _ration_card(game, seat: int) -> void:
 	for s in game.num_players:
-		game._refill_target_override[s] = 5
-	game._refill_priority_seat = seat
+		game.refill_target_override[s] = 5
+	game.refill_priority_seat = seat
 	game.effect_log.append("Ration Card: everyone refills to 5 this round, P%d first" % seat)
 
 
 func _finish_denounce(game, target: int) -> void:
-	game._denounced_seat = target
+	game.denounced_seat = target
 	var cursed: bool = game.hands[target].any(func(c): return c.special in CURSES)
 	game.effect_log.append("Denunciation names P%d to defend next. %s" % [
 		target, "They hold a Curse" if cursed else "No Curses on them"])
@@ -525,7 +526,7 @@ func _propaganda(game, card: CardData) -> void:
 	if card.suit == game.trump_suit:
 		game.effect_log.append("Propaganda is already a trump")
 		return
-	game._forge_overrides.append({card = card, rank = card.rank, suit = card.suit})
+	game.forge_overrides.append({card = card, rank = card.rank, suit = card.suit})
 	card.suit = game.trump_suit
 	game.effect_log.append("Propaganda: this card counts as a trump until the round ends")
 
@@ -544,13 +545,13 @@ func _flame_hazard(game, card: CardData, ctx: Dictionary) -> void:
 			game.effect_log.append("Flame Hazard burns %s" % " and ".join(burnt))
 
 
-## Fallout: 1-2 picked-up cards (via game._rng so peers agree) get irradiated.
+## Fallout: 1-2 picked-up cards (via game.rng so peers agree) get irradiated.
 func _fallout(game, card: CardData, ctx: Dictionary) -> void:
 	var pool: Array = ctx.cards.filter(func(c): return c != card and c in game.hands[ctx.seat] and c.status == &"")
 	if pool.is_empty():
 		game.effect_log.append("Fallout finds nothing to irradiate")
 		return
-	game._shuffle(pool)
+	game.shuffle(pool)
 	var count := clampi(roundi(ctx.cards.size() * 0.1), 1, 2)
 	for c in pool.slice(0, count):
 		game.set_status(c, &"irradiated", 2)
@@ -565,7 +566,7 @@ func _glass(game, card: CardData, ctx: Dictionary) -> void:
 		if pair.attack == card:
 			owner = pair.thrower
 	game.burn(card)
-	game._glass_short[owner] = game._glass_short.get(owner, 0) + 1
+	game.glass_short[owner] = game.glass_short.get(owner, 0) + 1
 	game.effect_log.append("Glass shatters. P%d refills one card fewer" % owner)
 
 

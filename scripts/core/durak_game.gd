@@ -1,6 +1,10 @@
 class_name DurakGame
 extends RefCounted
 ## Rules engine: headless pass-on Durak plus special card hooks. No UI.
+##
+## SpecialEffects is the other half of the rules and changes this state directly
+## (refill order, turn order, the RNG, pending choices). Members it uses are public
+## for that reason. Leading underscores mean nothing outside this file touches them.
 
 signal state_changed
 signal game_over(loser: int) # -1 = draw
@@ -39,7 +43,7 @@ const REFILL_WEIGHT := 0.35
 
 enum Phase { ATTACK, DEFEND, TAKING, SPECIAL_CHOICE, GAME_OVER }
 
-## Special card trigger points, fired through _fire(). While-held effects are
+## Special card trigger points, fired through fire(). While-held effects are
 ## queried instead (_refill_target / _attack_cap).
 enum Trigger {
 	ON_REFILL, # ctx = {seat, drawn}
@@ -83,26 +87,26 @@ var private_log: Array[Dictionary] = []
 
 ## Pending special choice, {} = none. Blocks the whole table until the deciding seat
 ## answers. `pending_fire` holds other cards from the same batch still waiting their turn.
-var _special_choice: Dictionary = {}
+var special_choice: Dictionary = {}
 
 ## Seat order for Scramble/Turnabout. Only _next_active()/_step_seat() read it.
-var _turn_order: Array[int] = []
-var _turn_direction: int = 1
+var turn_order: Array[int] = []
+var turn_direction: int = 1
 
 ## Forge/Propaganda overrides {card, rank, suit}, reverted when the bout resolves.
-var _forge_overrides: Array[Dictionary] = []
+var forge_overrides: Array[Dictionary] = []
 
 # One-shot modifiers a special writes and the engine consumes once.
-var _refill_target_override: Dictionary = {} # consumed by _refill_target()
-var _refill_priority_seat: int = -1 # this round only
-var _refill_last_seat: int = -1 # this round only
-var _throw_in_locked: Dictionary = {} # Iron Curtain, this bout only
+var refill_target_override: Dictionary = {} # consumed by _refill_target()
+var refill_priority_seat: int = -1 # this round only
+var refill_last_seat: int = -1 # this round only
+var throw_in_locked: Dictionary = {} # Iron Curtain, this bout only
 var joker_shut := false # no more attacks this bout
-var _refill_from_discard: Dictionary = {} # Black Market
-var _denounced_seat: int = -1 # Denunciation, -1 = none
-var _last_throw_in_special: StringName = &"" # for Samizdat
+var refill_from_discard: Dictionary = {} # Black Market
+var denounced_seat: int = -1 # Denunciation, -1 = none
+var last_throw_in_special: StringName = &"" # for Samizdat
 var _reserve_drawn_this_round: Dictionary = {} # one reserve draw per round
-var _glass_short: Dictionary = {} # seat -> cards fewer at this round's refill (Glass)
+var glass_short: Dictionary = {} # seat -> cards fewer at this round's refill (Glass)
 
 ## Reserve, one array per seat even in vanilla play so nothing needs a null guard.
 var reserves: Array[Array] = [] # <= RESERVE_CAP
@@ -125,14 +129,14 @@ var _midgame_draft_at := -1 # talon size that triggers the second draft, -1 = do
 ## are part of the deck from the deal.
 var effects: Object = null
 
-var _rng := RandomNumberGenerator.new()
+var rng := RandomNumberGenerator.new()
 
 
 func _init(players: int = 4, game_seed: int = 0, game_effects: Object = null) -> void:
 	num_players = clampi(players, 2, MAX_PLAYERS)
 	seed_used = game_seed if game_seed != 0 else \
 		int(Time.get_unix_time_from_system() * 1000.0) & 0x7fffffff
-	_rng.seed = seed_used
+	rng.seed = seed_used
 	effects = game_effects
 	_build_and_deal()
 
@@ -145,7 +149,7 @@ func get_legal_actions(seat: int) -> Array[Dictionary]:
 		return actions
 
 	# A pending draft blocks everything else, for everyone.
-	if _draft_pause_active():
+	if draft_pause_active():
 		for card in draft_offers[seat]:
 			actions.append({type = "draft_pick", player = seat, card = card})
 		if draft_reroll_ready[seat] and not draft_offers[seat].is_empty():
@@ -154,8 +158,8 @@ func get_legal_actions(seat: int) -> Array[Dictionary]:
 
 	# So does a pending special choice.
 	if phase == Phase.SPECIAL_CHOICE:
-		if seat == _special_choice.seat and effects != null:
-			return effects.special_choice_actions(_special_choice, self, seat)
+		if seat == special_choice.seat and effects != null:
+			return effects.special_choice_actions(special_choice, self, seat)
 		return actions
 
 	if seat == defender:
@@ -163,7 +167,7 @@ func get_legal_actions(seat: int) -> Array[Dictionary]:
 			for slot in table.size():
 				if table[slot].defense == null:
 					for card in hands[seat]:
-						if card.beats(table[slot].attack, trump_suit) and _can_play_defense(card):
+						if card.beats(table[slot].attack, trump_suit) and can_play_defense(card):
 							actions.append({type = "defend", player = seat, card = card, target = slot})
 					# Rebound: send it back instead of beating it
 					if _can_rebound(slot):
@@ -191,7 +195,7 @@ func get_legal_actions(seat: int) -> Array[Dictionary]:
 	if table.is_empty():
 		# lead: primary attacker only. Muzzle/Iron Curtain block throw-ins, never the lead,
 		# or nobody might be able to move.
-		if seat == attacker and _can_add_attack(seat):
+		if seat == attacker and can_add_attack(seat):
 			for card in hands[seat]:
 				if _can_play_attack(card, true):
 					actions.append({type = "attack", player = seat, card = card})
@@ -200,8 +204,8 @@ func get_legal_actions(seat: int) -> Array[Dictionary]:
 	# throw in a rank already on the table, or pass
 	if joker_shut:
 		return actions
-	if _can_add_attack(seat) and not _throw_in_locked.has(seat) and not is_muzzled(seat):
-		var ranks_on_table := _table_ranks()
+	if can_add_attack(seat) and not throw_in_locked.has(seat) and not is_muzzled(seat):
+		var ranks_on_table := table_ranks()
 		var any_rank: bool = effects != null and effects.any_rank_throw_in(self) # Blackout
 		for card in hands[seat]:
 			if (any_rank or card.rank in ranks_on_table) and _can_play_attack(card, false):
@@ -273,7 +277,7 @@ func _build_and_deal() -> void:
 		draft_picks_used.append(0)
 		draft_session_left.append(0)
 		draft_reroll_ready.append(false)
-		_turn_order.append(seat)
+		turn_order.append(seat)
 
 	# <=4 players: one 36-card deck. 5+: 2..A, stacking decks as needed.
 	var min_rank := MIN_RANK if num_players <= 4 else MIN_RANK_BIG
@@ -283,7 +287,7 @@ func _build_and_deal() -> void:
 		for suit in 4:
 			for rank in range(min_rank, 15):
 				deck.append(CardData.new(suit, rank))
-	_shuffle(deck)
+	shuffle(deck)
 	if deck.size() > pool_size():
 		deck.resize(pool_size())
 	_seed_talon_curses()
@@ -297,7 +301,7 @@ func _build_and_deal() -> void:
 
 	attacker = _find_first_attacker()
 	defender = _next_active(attacker)
-	_set_attack_limit()
+	set_attack_limit()
 	_midgame_draft_at = deck.size() / 2
 	_start_draft() # the opening draft
 
@@ -314,9 +318,9 @@ func _seed_talon_curses() -> void:
 		return
 	var count: int = mini(ceili(num_players / 2.0), deck.size() - 2)
 	var slots: Array = range(1, deck.size())
-	_shuffle(slots)
+	shuffle(slots)
 	for i in count:
-		var id: StringName = CURSE_POOL[_rng.randi_range(0, CURSE_POOL.size() - 1)]
+		var id: StringName = CURSE_POOL[rng.randi_range(0, CURSE_POOL.size() - 1)]
 		deck[slots[i]] = _make_special_card(id)
 	# the Joker, swapped in the same way
 	deck[slots[count]] = CardData.new(0, CardData.JOKER_RANK, &"joker")
@@ -325,7 +329,7 @@ func _seed_talon_curses() -> void:
 # --------------------------------------------------------------- reserve / draft
 
 ## True while any seat has an unpicked draft offer.
-func _draft_pause_active() -> bool:
+func draft_pause_active() -> bool:
 	for seat in num_players:
 		# an out seat can't pick, so its offer must not block the table
 		if not is_out[seat] and not draft_offers[seat].is_empty():
@@ -393,7 +397,7 @@ func _roll_offer(seat: int, size: int, exclude: Array = []) -> Array[CardData]:
 		if defensive.is_empty():
 			defensive = pool.filter(func(id): return id not in chosen)
 		if not defensive.is_empty():
-			chosen.append(defensive[_rng.randi_range(0, defensive.size() - 1)])
+			chosen.append(defensive[rng.randi_range(0, defensive.size() - 1)])
 	var offer: Array[CardData] = []
 	for id in chosen:
 		offer.append(_make_special_card(id))
@@ -404,7 +408,7 @@ func _pick_weighted(pool: Array) -> StringName:
 	var total := 0.0
 	for id in pool:
 		total += REFILL_WEIGHT if id in REFILL_IDS else 1.0
-	var r := _rng.randf() * total
+	var r := rng.randf() * total
 	for id in pool:
 		r -= REFILL_WEIGHT if id in REFILL_IDS else 1.0
 		if r < 0.0:
@@ -415,16 +419,16 @@ func _pick_weighted(pool: Array) -> StringName:
 ## A new special for the draft. Rank is its rank_hint, suit is random.
 func _make_special_card(id: StringName) -> CardData:
 	var rank: int = clampi(SpecialCards.DEFS[id].rank_hint, MIN_RANK, 14)
-	return CardData.new(_rng.randi_range(0, 3), rank, id)
+	return CardData.new(rng.randi_range(0, 3), rank, id)
 
 
-func _set_attack_limit() -> void:
+func set_attack_limit() -> void:
 	attack_limit = _attack_cap(defender)
 
 
-func _shuffle(cards: Array) -> void:
+func shuffle(cards: Array) -> void:
 	for i in range(cards.size() - 1, 0, -1):
-		var j := _rng.randi_range(0, i)
+		var j := rng.randi_range(0, i)
 		var swap: Variant = cards[i]
 		cards[i] = cards[j]
 		cards[j] = swap
@@ -443,15 +447,15 @@ func _find_first_attacker() -> int:
 
 # ------------------------------------------------------------------ rules helpers
 
-## Next live seat in _turn_order / _turn_direction. Identical to a plain
+## Next live seat in turn_order / turn_direction. Identical to a plain
 ## (seat+1) % n walk until Scramble/Turnabout changes things.
 func _next_active(after_seat: int) -> int:
-	var n := _turn_order.size()
-	var pos := _turn_order.find(after_seat)
+	var n := turn_order.size()
+	var pos := turn_order.find(after_seat)
 	var idx := pos
 	for _i in n:
-		idx = ((idx + _turn_direction) % n + n) % n
-		var seat: int = _turn_order[idx]
+		idx = ((idx + turn_direction) % n + n) % n
+		var seat: int = turn_order[idx]
 		if not is_out[seat] or seat == after_seat:
 			return seat
 	return after_seat
@@ -459,9 +463,9 @@ func _next_active(after_seat: int) -> int:
 
 ## One raw step in turn order, out seats included. For building the refill order.
 func _step_seat(seat: int) -> int:
-	var n := _turn_order.size()
-	var idx := ((_turn_order.find(seat) + _turn_direction) % n + n) % n
-	return _turn_order[idx]
+	var n := turn_order.size()
+	var idx := ((turn_order.find(seat) + turn_direction) % n + n) % n
+	return turn_order[idx]
 
 
 func _active_count() -> int:
@@ -480,7 +484,7 @@ func _unbeaten_count() -> int:
 	return count
 
 
-func _table_ranks() -> Array:
+func table_ranks() -> Array:
 	var ranks := {}
 	for pair in table:
 		ranks[pair.attack.rank] = true
@@ -492,7 +496,7 @@ func _table_ranks() -> Array:
 ## Sticky pass: a seat that passed stays passed, unless a new rank lands that it holds.
 func _reopen_pass_for_new_ranks(ranks_before: Array) -> void:
 	var new_ranks: Array = []
-	for rank in _table_ranks():
+	for rank in table_ranks():
 		if rank not in ranks_before:
 			new_ranks.append(rank)
 	if new_ranks.is_empty():
@@ -504,7 +508,7 @@ func _reopen_pass_for_new_ranks(ranks_before: Array) -> void:
 				break
 
 
-func _can_add_attack(seat: int) -> bool:
+func can_add_attack(seat: int) -> bool:
 	if hands[seat].is_empty():
 		return false
 	return table.size() < _current_attack_cap()
@@ -561,7 +565,7 @@ func _can_rebound(slot: int) -> bool:
 
 
 ## Can `seat` beat every unbeaten attack with distinct cards? (bipartite matching, for Compel)
-func _can_full_defense(seat: int) -> bool:
+func can_full_defense(seat: int) -> bool:
 	var unbeaten: Array[int] = []
 	for i in table.size():
 		if table[i].defense == null:
@@ -581,7 +585,7 @@ func _try_assign_defense(seat: int, slot: int, assigned: Dictionary, visited: Di
 		if visited.has(hi):
 			continue
 		var card: CardData = hand[hi]
-		if not card.beats(table[slot].attack, trump_suit) or not _can_play_defense(card):
+		if not card.beats(table[slot].attack, trump_suit) or not can_play_defense(card):
 			continue
 		visited[hi] = true
 		var rival_slot := -1
@@ -598,7 +602,7 @@ func _try_assign_defense(seat: int, slot: int, assigned: Dictionary, visited: Di
 # ------------------------------------------------------------------ action apply
 
 func _apply_attack(seat: int, card: CardData) -> void:
-	var ranks_before := _table_ranks()
+	var ranks_before := table_ranks()
 	var is_lead := table.is_empty()
 	hands[seat].erase(card)
 	table.append({attack = card, defense = null, thrower = seat, rebounded = false})
@@ -608,7 +612,7 @@ func _apply_attack(seat: int, card: CardData) -> void:
 	if phase == Phase.ATTACK:
 		phase = Phase.DEFEND
 	state_changed.emit()
-	_fire(Trigger.ON_THROW_IN, [card], {seat = seat, card = card})
+	fire(Trigger.ON_THROW_IN, [card], {seat = seat, card = card})
 	# a special choice pauses here, resumed via _apply_special_choice("attack_resolve")
 	if phase == Phase.SPECIAL_CHOICE:
 		return
@@ -624,12 +628,12 @@ func _resolve_after_throw_in() -> void:
 
 
 func _apply_defend(seat: int, card: CardData, target: int) -> void:
-	var ranks_before := _table_ranks()
+	var ranks_before := table_ranks()
 	hands[seat].erase(card)
 	table[target].defense = card
 	_reopen_pass_for_new_ranks(ranks_before)
 	state_changed.emit()
-	_fire(Trigger.ON_DEFENSE_PLAYED, [card], {seat = seat, card = card, target = target})
+	fire(Trigger.ON_DEFENSE_PLAYED, [card], {seat = seat, card = card, target = target})
 	if card.special == &"joker" and phase == Phase.DEFEND and not joker_shut:
 		# The Joker beats its card and shuts the attack. What's left still has to be
 		# beaten or taken.
@@ -648,19 +652,19 @@ func _apply_rebound(seat: int, card: CardData, slot: int) -> void:
 	table.remove_at(slot)
 	effect_log.append("Rebound returns a card to P%d" % thrower)
 	state_changed.emit()
-	_fire(Trigger.ON_DEFENSE_PLAYED, [card], {seat = seat, card = card, target = slot})
+	fire(Trigger.ON_DEFENSE_PLAYED, [card], {seat = seat, card = card, target = slot})
 	_maybe_resolve_defense()
 
 
 func _apply_deflect(seat: int, card: CardData) -> void:
-	var ranks_before := _table_ranks()
+	var ranks_before := table_ranks()
 	hands[seat].erase(card)
 	table.append({attack = card, defense = null, thrower = seat, rebounded = false})
 	defender = _deflect_landing(card) # old defender becomes an attacker
-	_set_attack_limit()
+	set_attack_limit()
 	_reopen_pass_for_new_ranks(ranks_before)
 	state_changed.emit()
-	_fire(Trigger.ON_THROW_IN, [card], {seat = seat, card = card})
+	fire(Trigger.ON_THROW_IN, [card], {seat = seat, card = card})
 
 
 func _apply_take(seat: int) -> void:
@@ -700,29 +704,29 @@ func _apply_draft_reroll(seat: int) -> void:
 
 ## Pause the table for a special choice. `then` = what to resume afterwards:
 ## "attack_resolve", "refill_continue" or "none".
-func _request_special_choice(seat: int, kind: String, data: Dictionary, then: String) -> void:
-	_special_choice = {seat = seat, kind = kind, then = then, resume_phase = phase}
+func request_special_choice(seat: int, kind: String, data: Dictionary, then: String) -> void:
+	special_choice = {seat = seat, kind = kind, then = then, resume_phase = phase}
 	for key in data:
-		_special_choice[key] = data[key]
+		special_choice[key] = data[key]
 	phase = Phase.SPECIAL_CHOICE
 	state_changed.emit()
 
 
 ## Apply one choice step via SpecialEffects. Resume the paused action once resolved.
 func _apply_special_choice(action: Dictionary) -> void:
-	var then: String = _special_choice.then
-	var resume_phase: int = _special_choice.resume_phase
+	var then: String = special_choice.then
+	var resume_phase: int = special_choice.resume_phase
 	var done := true
 	if effects != null:
-		done = effects.apply_special_choice(_special_choice, self, action.player, action)
+		done = effects.apply_special_choice(special_choice, self, action.player, action)
 	state_changed.emit()
 	if not done:
 		return # multi-step choice, more to come
-	var pending_fire: Dictionary = _special_choice.get("pending_fire", {})
-	_special_choice = {}
+	var pending_fire: Dictionary = special_choice.get("pending_fire", {})
+	special_choice = {}
 	phase = resume_phase
 	if not pending_fire.is_empty():
-		_fire(pending_fire.trigger, pending_fire.cards, pending_fire.ctx)
+		fire(pending_fire.trigger, pending_fire.cards, pending_fire.ctx)
 		if phase == Phase.SPECIAL_CHOICE:
 			return # another card in the batch wants a choice
 	match then:
@@ -753,17 +757,17 @@ func _someone_may_still_attack() -> bool:
 	for seat in num_players:
 		if seat == defender or is_out[seat] or hands[seat].is_empty():
 			continue
-		if not passed.has(seat) and _can_add_attack(seat):
+		if not passed.has(seat) and can_add_attack(seat):
 			return true
 	return false
 
 
 func _resolve_bout(defender_took: bool) -> void:
 	# Forge/Propaganda revert here, before anything below reads the cards.
-	for entry in _forge_overrides:
+	for entry in forge_overrides:
 		entry.card.rank = entry.rank
 		entry.card.suit = entry.suit
-	_forge_overrides.clear()
+	forge_overrides.clear()
 
 	for entry in stuck:
 		entry.bouts -= 1
@@ -782,11 +786,11 @@ func _resolve_bout(defender_took: bool) -> void:
 	passed.clear()
 
 	if defender_took:
-		_fire(Trigger.ON_PICKUP, taken, {seat = defender, cards = taken, defender = defender, pairs = bout_pairs})
+		fire(Trigger.ON_PICKUP, taken, {seat = defender, cards = taken, defender = defender, pairs = bout_pairs})
 	else:
 		for card in taken:
 			clear_status(card) # discarded cards lose their status
-		_fire(Trigger.ON_DEFENSE_SUCCESS, taken,
+		fire(Trigger.ON_DEFENSE_SUCCESS, taken,
 			{defender = defender, attacks = bout_attacks, defenses = bout_defenses, pairs = bout_pairs})
 
 	# Frozen / irradiated cards count down and recover.
@@ -799,7 +803,7 @@ func _resolve_bout(defender_took: bool) -> void:
 
 	_pending_attacker = _next_active(defender) if defender_took else defender
 
-	_throw_in_locked = {} # Iron Curtain lasts this bout only
+	throw_in_locked = {} # Iron Curtain lasts this bout only
 	joker_shut = false
 
 	# Draft before refill, while hand sizes still differ.
@@ -818,14 +822,14 @@ func _resolve_bout(defender_took: bool) -> void:
 		_refill_pending.append(new_defender)
 
 	# Greedy/Last: one-shot, consumed whether or not they apply.
-	if _refill_priority_seat != -1 and _refill_pending.has(_refill_priority_seat):
-		_refill_pending.erase(_refill_priority_seat)
-		_refill_pending.push_front(_refill_priority_seat)
-	if _refill_last_seat != -1 and _refill_pending.has(_refill_last_seat):
-		_refill_pending.erase(_refill_last_seat)
-		_refill_pending.push_back(_refill_last_seat)
-	_refill_priority_seat = -1
-	_refill_last_seat = -1
+	if refill_priority_seat != -1 and _refill_pending.has(refill_priority_seat):
+		_refill_pending.erase(refill_priority_seat)
+		_refill_pending.push_front(refill_priority_seat)
+	if refill_last_seat != -1 and _refill_pending.has(refill_last_seat):
+		_refill_pending.erase(refill_last_seat)
+		_refill_pending.push_back(refill_last_seat)
+	refill_priority_seat = -1
+	refill_last_seat = -1
 	last_refill_order = _refill_pending.duplicate() # for the view
 
 	_advance_refill()
@@ -841,11 +845,11 @@ func _advance_refill() -> void:
 		var drawn: Array[CardData] = []
 
 		# Black Market: one card from the discard's last 5 first, the talon covers the rest.
-		if _refill_from_discard.has(seat) and hands[seat].size() < target and not discard.is_empty():
-			_refill_from_discard.erase(seat)
-			_refill_target_override[seat] = target # re-read on resume
+		if refill_from_discard.has(seat) and hands[seat].size() < target and not discard.is_empty():
+			refill_from_discard.erase(seat)
+			refill_target_override[seat] = target # re-read on resume
 			var n := mini(5, discard.size())
-			_request_special_choice(seat, "black_market", {
+			request_special_choice(seat, "black_market", {
 				pool = discard.slice(discard.size() - n), picks = 1,
 				taken = []}, "refill_continue")
 			return
@@ -867,7 +871,7 @@ func _advance_refill() -> void:
 
 		# fired after drawing, so on-draw specials see themselves
 		if not drawn.is_empty():
-			_fire(Trigger.ON_REFILL, drawn, {seat = seat, drawn = drawn})
+			fire(Trigger.ON_REFILL, drawn, {seat = seat, drawn = drawn})
 
 		# Forge or Black Market may pause here. Resuming re-enters this loop.
 		if phase == Phase.SPECIAL_CHOICE:
@@ -889,10 +893,10 @@ func _finish_new_bout() -> void:
 		game_over.emit(loser)
 		return
 
-	_refill_target_override.clear() # one-shot targets last one round
-	_glass_short.clear()
+	refill_target_override.clear() # one-shot targets last one round
+	glass_short.clear()
 	_reserve_drawn_this_round.clear()
-	_refill_from_discard.clear()
+	refill_from_discard.clear()
 
 	var next_attacker := _pending_attacker
 	if is_out[next_attacker]:
@@ -900,10 +904,10 @@ func _finish_new_bout() -> void:
 	attacker = _skip_stuck_leader(next_attacker)
 	defender = _next_active(attacker)
 	# Denunciation: the named player defends, if they can
-	if _denounced_seat >= 0 and not is_out[_denounced_seat] and _denounced_seat != attacker:
-		defender = _denounced_seat
-	_denounced_seat = -1
-	_set_attack_limit()
+	if denounced_seat >= 0 and not is_out[denounced_seat] and denounced_seat != attacker:
+		defender = denounced_seat
+	denounced_seat = -1
+	set_attack_limit()
 	phase = Phase.ATTACK
 	state_changed.emit()
 
@@ -981,7 +985,7 @@ func _last_active() -> int:
 # All no-ops while `effects` is null.
 
 ## Fire `trigger` for just the specials in `cards`, never a scan of every special in play.
-func _fire(trigger: int, cards: Array[CardData], ctx: Dictionary) -> void:
+func fire(trigger: int, cards: Array[CardData], ctx: Dictionary) -> void:
 	if effects == null:
 		return
 	for i in cards.size():
@@ -993,7 +997,7 @@ func _fire(trigger: int, cards: Array[CardData], ctx: Dictionary) -> void:
 			# This card paused for a choice. Stash the rest of the batch on it to replay
 			# afterwards. Handling them now would clobber the pending choice.
 			if i + 1 < cards.size():
-				_special_choice.pending_fire = {
+				special_choice.pending_fire = {
 					trigger = trigger, cards = cards.slice(i + 1), ctx = ctx}
 			return
 
@@ -1002,13 +1006,13 @@ func _fire(trigger: int, cards: Array[CardData], ctx: Dictionary) -> void:
 ## Both one-shots are consumed, so a re-read (Black Market) can't apply them twice.
 func _refill_target(seat: int) -> int:
 	var target := HAND_SIZE
-	if _refill_target_override.has(seat):
-		target = _refill_target_override[seat]
-		_refill_target_override.erase(seat)
+	if refill_target_override.has(seat):
+		target = refill_target_override[seat]
+		refill_target_override.erase(seat)
 	elif effects != null:
 		target = effects.refill_target(seat, self, HAND_SIZE)
-	var short: int = _glass_short.get(seat, 0)
-	_glass_short.erase(seat)
+	var short: int = glass_short.get(seat, 0)
+	glass_short.erase(seat)
 	return maxi(target - short, 0)
 
 
@@ -1030,7 +1034,7 @@ func _can_play_attack(card: CardData, is_lead: bool) -> bool:
 
 
 ## Can `card` defend now? Deadweight never can.
-func _can_play_defense(card: CardData) -> bool:
+func can_play_defense(card: CardData) -> bool:
 	if card.status == &"frozen" or card.status == &"irradiated":
 		return false
 	if effects == null:

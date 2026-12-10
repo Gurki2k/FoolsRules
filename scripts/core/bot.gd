@@ -16,7 +16,7 @@ static func pick(game: DurakGame, excluded_seats: Array = []) -> Dictionary:
 	# Draft picks first, or a busy table could starve them.
 	var drafts := actions.filter(func(action): return action.type == "draft_pick")
 	if not drafts.is_empty():
-		# Plain randi(), not game._rng: bots run on the host only, so using the shared
+		# Plain randi(), not game.rng: bots run on the host only, so using the shared
 		# RNG would desync everyone else.
 		return drafts[randi_range(0, drafts.size() - 1)]
 		# Pending special choices are handled the same way.
