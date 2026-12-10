@@ -1,6 +1,6 @@
 [gd_scene format=3 uid="uid://ct3vu4eosia50"]
 
-[ext_resource type="Script" uid="uid://oa8sy4wcnmcm" path="res://scripts/ui/game.gd" id="1_80nbo"]
+[ext_resource type="Script" uid="uid://oa8sy4wcnmcm" path="res://scripts/ui/board.gd" id="1_80nbo"]
 [ext_resource type="Shader" uid="uid://dq3oo7pbkjoxh" path="res://shaders/board_background.tres" id="3_lbhrr"]
 [ext_resource type="Shader" uid="uid://66rco2vfeeqa" path="res://shaders/pixel.gdshader" id="3_pixel"]
 [ext_resource type="Shader" path="res://shaders/table_edge.gdshader" id="6_edge"]

@@ -126,7 +126,7 @@ func refill_target(seat: int, game, base: int) -> int:
 
 
 func attack_cap(_defender: int, game, base: int) -> int:
-	# Overwhelm / Bulwark, checked live on every _can_add_attack().
+	# Overwhelm / Bulwark, checked live on every can_add_attack().
 	var result := base
 	for pair in game.table:
 		if pair.attack.special == &"overwhelm_bulwark":

@@ -10,7 +10,7 @@ const CHIP_HEIGHT := 78.0
 const SEALED_SECONDS := 2.4
 const STAMP_SHADER := preload("res://shaders/stamp_ink.gdshader")
 
-var g # game.gd
+var g: Board
 var _ink_heavy: ShaderMaterial
 var _ink_light: ShaderMaterial
 var _dossier: Control = null
@@ -21,7 +21,7 @@ var _badges := {} # seat (-1 = table) -> tags + chips
 var _sealed := {} # target seat -> sealed folders open on it
 
 
-func _init(game_ui) -> void:
+func _init(game_ui: Board) -> void:
 	g = game_ui
 	mouse_filter = MOUSE_FILTER_IGNORE
 	set_anchors_preset(PRESET_FULL_RECT)
@@ -125,7 +125,7 @@ func _open_next() -> void:
 		cell.mouse_filter = MOUSE_FILTER_IGNORE
 		cell.add_child(_card_slot(pick.card, DOSSIER_CARD_HEIGHT))
 		if owners.size() > 1:
-			var who := _ink_text(g._display_name(pick.owner), 22)
+			var who := _ink_text(g.display_name(pick.owner), 22)
 			who.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			cell.add_child(who)
 		row.add_child(cell)
@@ -185,8 +185,8 @@ func sealed(target: int, peeker: int) -> void:
 	var col := VBoxContainer.new()
 	col.mouse_filter = MOUSE_FILTER_IGNORE
 	folder.add_child(col)
-	var line := "%s peeked at your cards" % g._display_name(peeker) if target == g.human_seat \
-		else "%s peeked" % g._display_name(peeker)
+	var line := "%s peeked at your cards" % g.display_name(peeker) if target == g.human_seat \
+		else "%s peeked" % g.display_name(peeker)
 	col.add_child(_ink_text(line, 22))
 	col.add_child(ink_box("TOP SECRET", 22, 3))
 	add_child(folder)
@@ -234,9 +234,9 @@ func _card_slot(card: CardData, height: float) -> Control:
 	var slot := Control.new()
 	slot.custom_minimum_size = Vector2(height * 500.0 / 726.0, height)
 	slot.mouse_filter = MOUSE_FILTER_IGNORE
-	var view: CardView = g._instance_card()
+	var view: CardView = g.instance_card()
 	view.setup(CardData.SUIT_NAMES[card.suit], card.rank, true)
-	g._dress(view, card)
+	g.dress(view, card)
 	view.scale = Vector2.ONE * (height / maxf(view.texture.get_height(), 1.0))
 	view.position = slot.custom_minimum_size * 0.5
 	slot.add_child(view)
@@ -323,14 +323,14 @@ func _place_badges(col, seat: int) -> void: # untyped: may be freed by then
 	col.size = col.get_combined_minimum_size()
 	col.modulate.a = 1.0
 	if seat < 0:
-		var talon: Control = g._talon_label
+		var talon: Control = g.hud.talon_label
 		col.position = talon.position + Vector2(talon.size.x + 14.0, 0.0)
 		return
-	var plate: Control = g._seat_labels[seat]
+	var plate: Control = g.hud.seat_labels[seat]
 	var psize := plate.get_combined_minimum_size()
-	if seat == g._near_seat():
+	if seat == g.near_seat():
 		col.position = plate.position + Vector2(psize.x + 12.0, 0.0)
-	elif g._seat_layout(seat).vertical:
+	elif g.seat_layout(seat).vertical:
 		col.position = plate.position - Vector2(0.0, col.size.y + 8.0)
 	else:
 		col.position = plate.position + Vector2(0.0, psize.y + 8.0)
@@ -341,16 +341,16 @@ func _place_badges(col, seat: int) -> void: # untyped: may be freed by then
 func _beside(seat: int, size: Vector2) -> Vector2:
 	var at := Vector2(960, 560) - size * 0.5
 	if seat >= 0:
-		var lay: Dictionary = g._seat_layout(seat)
+		var lay: Dictionary = g.seat_layout(seat)
 		var origin: Vector2 = lay.origin
-		if seat == g._near_seat():
+		if seat == g.near_seat():
 			at = Vector2(960.0 - size.x * 0.5, 800.0 - size.y)
 		elif lay.vertical:
-			var plate: Control = g._seat_labels[seat]
+			var plate: Control = g.hud.seat_labels[seat]
 			at.y = maxf(origin.y - size.y * 0.5, plate.position.y + plate.size.y + 12.0)
 			at.x = origin.x + 140.0 if origin.x < 960.0 else origin.x - 140.0 - size.x
 		else:
-			var plate: Control = g._seat_labels[seat]
+			var plate: Control = g.hud.seat_labels[seat]
 			at = Vector2(origin.x - size.x * 0.5, plate.position.y + plate.size.y + 16.0)
 	return Vector2(clampf(at.x, 16.0, 1904.0 - size.x), clampf(at.y, 16.0, 1064.0 - size.y))
 

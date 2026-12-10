@@ -98,9 +98,9 @@ func _report_when_dealt(launched: int) -> void:
 	while Time.get_ticks_msec() - t0 < 30000:
 		await process_frame
 		var g = current_scene
-		if g != null and g.get("game") != null and not g._busy:
+		if g != null and g.get("game") != null and not g.busy:
 			var ns = root.get_node("NetSession")
-			if g._is_authority(): # did it start with everyone?
+			if g.is_authority(): # did it start with everyone?
 				var bots: Array = []
 				for seat in ns.num_players:
 					if ns.seat_is_bot[seat]:
